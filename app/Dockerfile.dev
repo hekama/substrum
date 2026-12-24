@@ -1,0 +1,9 @@
+FROM golang:1.23-alpine
+
+WORKDIR /workspace
+
+RUN go install github.com/a-h/templ/cmd/templ@v0.3.833
+
+EXPOSE 8080
+
+CMD ["sh", "-c", "templ generate && go mod tidy && go run ./cmd/server"]

@@ -1,0 +1,1651 @@
+package views
+
+import (
+	"fmt"
+	"strconv"
+
+	"substrum/internal/production"
+)
+
+func batchContextLabel(data WorkspaceData) string {
+	if data.ActiveShift != nil && data.ActiveShift.ShiftType != "" {
+		return data.SelectedLine + " · " + data.ActiveShift.ShiftType
+	}
+	return data.SelectedLine
+}
+
+// Compact Line, Mode & Shift Info Menu (rendered inside the mobile hamburger menu and desktop Skift & Linje popover)
+templ BatchloggContextMenu(data WorkspaceData) {
+	<div class="space-y-3">
+		<!-- Line Selector & Mode Toggle -->
+		<div class="flex flex-wrap items-center justify-between gap-2.5">
+			<div class="flex flex-wrap items-center gap-1.5">
+				<span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">Linje:</span>
+				for _, lb := range data.Lines {
+					<a
+						href={ templ.SafeURL(fmt.Sprintf("/batches?line=%s&tab=%s", lb.Line, data.ActiveTab)) }
+						@click="menuOpen = false; infoOpen = false"
+						class={ linePillClass(lb.Line == data.SelectedLine) }
+					>
+						<span class="font-mono font-bold">{ lb.Line }</span>
+						<span class="hidden sm:inline text-xs opacity-75">{ lb.Label }</span>
+						if lb.HasActiveBatch {
+							<span class="h-2 w-2 rounded-full bg-emerald-500" title="Aktiv batch"></span>
+						} else if lb.HasActiveShift {
+							<span class="h-2 w-2 rounded-full bg-amber-400" title="Aktivt skift"></span>
+						}
+					</a>
+				}
+			</div>
+			<div class="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-1" role="tablist">
+				<a
+					href={ templ.SafeURL(fmt.Sprintf("/batches?line=%s&tab=operator", data.SelectedLine)) }
+					@click="menuOpen = false; infoOpen = false"
+					class={ viewToggleClass(data.ActiveTab != "history") }
+				>
+					Operatör (P01)
+				</a>
+				<a
+					href={ templ.SafeURL(fmt.Sprintf("/batches?line=%s&tab=history", data.SelectedLine)) }
+					@click="menuOpen = false; infoOpen = false"
+					class={ viewToggleClass(data.ActiveTab == "history") }
+				>
+					Historik &amp; Rapporter
+				</a>
+			</div>
+		</div>
+		<!-- Active Shift Info & Actions -->
+		if data.ActiveShift != nil {
+			{{ shift := *data.ActiveShift }}
+			<div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 p-3 space-y-2.5">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<div class="space-y-1.5">
+						<div class="flex items-center gap-2 flex-wrap">
+							<span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 dark:bg-emerald-900/50 px-2.5 py-0.5 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+								<span class="h-2 w-2 rounded-full bg-emerald-600 dark:bg-emerald-400"></span>
+								Aktivt skift
+							</span>
+							<span class="font-mono text-sm font-bold text-slate-900 dark:text-slate-100">{ shift.Line } · { shift.ShiftType }</span>
+							<span class="text-xs font-mono text-slate-500 dark:text-slate-400">{ shift.ShiftRef }</span>
+							<span class="text-xs text-slate-500 dark:text-slate-400">{ shift.Date }</span>
+						</div>
+						<div class="flex flex-wrap gap-1.5 text-xs">
+							if shift.Crew.P01 != "" {
+								<span class="inline-flex items-center gap-1 rounded-md bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 px-2 py-0.5 font-bold text-amber-950 dark:text-amber-200">
+									<svg class="w-3 h-3 text-amber-700 dark:text-amber-400" viewBox="0 0 24 24" fill="currentColor">
+										<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+									</svg>
+									Op1 (Skiftledare): { shift.Crew.P01 }
+								</span>
+							}
+							if shift.Crew.P02 != "" {
+								<span class="rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2 py-0.5 font-medium text-slate-700 dark:text-slate-300">P02: { shift.Crew.P02 }</span>
+							}
+							if shift.Crew.Mixer != "" {
+								<span class="rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2 py-0.5 font-medium text-slate-700 dark:text-slate-300">Mix: { shift.Crew.Mixer }</span>
+							}
+							if shift.Crew.Warehouse != "" {
+								<span class="rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2 py-0.5 font-medium text-slate-700 dark:text-slate-300">Truck: { shift.Crew.Warehouse }</span>
+							}
+						</div>
+					</div>
+					<div class="flex flex-wrap items-center gap-2">
+						<a
+							href={ templ.SafeURL(fmt.Sprintf("/shifts/%d", shift.ID)) }
+							@click="menuOpen = false; infoOpen = false"
+							class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+						>
+							Tappningsrapport (A4)
+						</a>
+						if data.ActiveTab != "history" {
+							<button
+								type="button"
+								@click="menuOpen = false; infoOpen = false; $dispatch('open-shift-crew')"
+								class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+							>
+								Skiftdata &amp; Checklista
+							</button>
+							<button
+								type="button"
+								@click="menuOpen = false; infoOpen = false; $dispatch('open-end-shift')"
+								class="inline-flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-800/70 bg-red-50 dark:bg-red-950/50 px-3 py-1.5 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/50"
+							>
+								Avsluta skift
+							</button>
+						}
+					</div>
+				</div>
+			</div>
+		}
+	</div>
+}
+
+templ BatchesWorkspace(data WorkspaceData) {
+	@LayoutWithContext("Batchlogg", "batches", batchContextLabel(data), BatchloggContextMenu(data)) {
+		@staffDatalist(data.StaffNames)
+		<div class="space-y-4">
+			if data.FlashMessage != "" {
+				<div class="rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 px-4 py-3 text-sm font-medium text-emerald-800 dark:text-emerald-300">
+					{ data.FlashMessage }
+				</div>
+			}
+			if data.ActiveTab == "history" {
+				<div class="flex items-center justify-between gap-2">
+					<a
+						href={ templ.SafeURL(fmt.Sprintf("/batches?line=%s&tab=operator", data.SelectedLine)) }
+						class="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+					>
+						← Tillbaka till Operatör ({ data.SelectedLine })
+					</a>
+				</div>
+				@BatchesHistoryTab(data)
+			} else if data.ActiveShift == nil {
+				@ShiftStartWizard(data)
+			} else {
+				@ActiveShiftWorkspace(data)
+			}
+		</div>
+	}
+}
+
+func linePillClass(active bool) string {
+	if active {
+		return "inline-flex items-center gap-2 rounded-lg bg-slate-900 dark:bg-slate-100 px-3 py-1.5 text-sm text-white dark:text-slate-900 shadow-sm"
+	}
+	return "inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+}
+
+// 2-Step Shift Startup Wizard (P01 – Skift)
+templ ShiftStartWizard(data WorkspaceData) {
+	<div
+		x-data={ fmt.Sprintf(`{
+			step: 1,
+			shiftType: '%s',
+			cipCheck: '',
+			desFiller: '',
+			fillLevel: '',
+			dateMarker: '',
+			rinserType: '',
+			refractometer: '',
+			allChecked() {
+				return this.cipCheck && this.desFiller && this.fillLevel && this.dateMarker && this.rinserType && this.refractometer;
+			},
+			markAllOk() {
+				this.cipCheck = 'OK';
+				this.desFiller = 'OK';
+				this.fillLevel = 'OK';
+				this.dateMarker = 'OK';
+				this.rinserType = 'OK';
+				this.refractometer = 'OK';
+			}
+		}`, data.DefaultShiftType) }
+		class="max-w-3xl mx-auto space-y-4"
+	>
+		<!-- Stepper -->
+		<div class="grid grid-cols-2 gap-3">
+			<button
+				type="button"
+				@click="step = 1"
+				:class="step === 1 ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900' : 'border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'"
+				class="flex items-center gap-3 rounded-xl border-2 px-4 py-3 text-left font-semibold text-sm transition"
+			>
+				<span class="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/20 dark:bg-slate-900/20 text-xs font-bold">1</span>
+				<span>Linje, Skift &amp; Bemanning</span>
+			</button>
+			<button
+				type="button"
+				@click="step = 2"
+				:class="step === 2 ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900' : 'border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'"
+				class="flex items-center gap-3 rounded-xl border-2 px-4 py-3 text-left font-semibold text-sm transition"
+			>
+				<span class="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/20 dark:bg-slate-900/20 text-xs font-bold">2</span>
+				<span>6 Uppstartskontroller</span>
+			</button>
+		</div>
+		<form method="POST" action="/shifts/start" class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 space-y-5">
+			<input type="hidden" name="line" value={ data.SelectedLine }/>
+			<input type="hidden" name="shift_type" :value="shiftType"/>
+			<!-- STEP 1: Line, Shift & Crew -->
+			<div x-show="step === 1" class="space-y-5">
+				<div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+					<div>
+						<h1 class="text-lg font-bold text-slate-900 dark:text-slate-100">Starta nytt skift på { data.SelectedLine }</h1>
+						<p class="text-xs text-slate-500 dark:text-slate-400">Datum: { data.TodayDate } · Vecka { strconv.Itoa(data.CurrentWeek) }</p>
+					</div>
+				</div>
+				<div>
+					<label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-2">Välj skift</label>
+					<div class="grid grid-cols-3 gap-2.5">
+						<button
+							type="button"
+							@click="shiftType = 'FM'"
+							hx-get={ fmt.Sprintf("/batches/planned-crew?line=%s&shift=FM&date=%s", data.SelectedLine, data.TodayDate) }
+							hx-target="#wizard-crew-fields"
+							hx-swap="innerHTML"
+							:class="shiftType === 'FM' ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900' : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'"
+							class="rounded-lg border-2 py-3 text-center"
+						>
+							<div class="font-bold text-base">FM</div>
+							<div class="text-[11px] opacity-75">06:00–14:30</div>
+						</button>
+						<button
+							type="button"
+							@click="shiftType = 'DAG'"
+							hx-get={ fmt.Sprintf("/batches/planned-crew?line=%s&shift=DAG&date=%s", data.SelectedLine, data.TodayDate) }
+							hx-target="#wizard-crew-fields"
+							hx-swap="innerHTML"
+							:class="shiftType === 'DAG' ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900' : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'"
+							class="rounded-lg border-2 py-3 text-center"
+						>
+							<div class="font-bold text-base">DAG</div>
+							<div class="text-[11px] opacity-75">07:00–15:30</div>
+						</button>
+						<button
+							type="button"
+							@click="shiftType = 'EM'"
+							hx-get={ fmt.Sprintf("/batches/planned-crew?line=%s&shift=EM&date=%s", data.SelectedLine, data.TodayDate) }
+							hx-target="#wizard-crew-fields"
+							hx-swap="innerHTML"
+							:class="shiftType === 'EM' ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900' : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'"
+							class="rounded-lg border-2 py-3 text-center"
+						>
+							<div class="font-bold text-base">EM</div>
+							<div class="text-[11px] opacity-75">14:30–23:00</div>
+						</button>
+					</div>
+					if len(data.TodayPlannedShifts) > 0 {
+						<div class="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
+							<span class="text-slate-500 dark:text-slate-400 font-medium">Schemalagt idag ({ data.SelectedLine }):</span>
+							for _, ps := range data.TodayPlannedShifts {
+								<span class="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-0.5 text-slate-700 dark:text-slate-200 font-medium">
+									<span class="h-2 w-2 rounded-full" style={ fmt.Sprintf("background:%s", cellBgColor(ps.TeamColor)) }></span>
+									<span>{ ps.ShiftType } · { valOrDash(ps.TeamName) } ({ strconv.Itoa(ps.MemberCnt) } pers)</span>
+								</span>
+							}
+						</div>
+					}
+				</div>
+				<div id="wizard-crew-fields">
+					@ShiftCrewInputs(data.PlannedCrew, data.PlannedTeamName, data.PlannedHasSchedule)
+				</div>
+				<div class="flex justify-end">
+					<button
+						type="button"
+						@click="step = 2"
+						class="rounded-lg bg-slate-900 dark:bg-slate-100 px-5 py-3 text-sm font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white"
+					>
+						Nästa: Uppstartskontroller →
+					</button>
+				</div>
+			</div>
+			<!-- STEP 2: 6 Mandatory Startup Checks -->
+			<div x-show="step === 2" x-cloak class="space-y-4">
+				<div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+					<div>
+						<h2 class="text-lg font-bold text-slate-900 dark:text-slate-100">Uppstartskontroller före skiftstart</h2>
+						<p class="text-xs text-slate-500 dark:text-slate-400">Ärvs automatiskt till batchens KVA-03-01 och skiftets Tappningsrapport</p>
+					</div>
+					<button type="button" @click="markAllOk()" class="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline">
+						Markera alla OK
+					</button>
+				</div>
+				<div class="space-y-2.5">
+					@startupCheckToggle("chk_cip", "cipCheck", "CIP genomförd och verifierad", "Rengöring/sterilisering godkänd")
+					@startupCheckToggle("chk_des_filler", "desFiller", "Tappmaskin klorskummad & sköljd", "Desinficering klar")
+					@startupCheckToggle("chk_fill_level", "fillLevel", "Fyllhöjdskontroll OK", "Inställd för aktuell burk/flaska")
+					@startupCheckToggle("chk_date_marker", "dateMarker", "Datummärkare kontrollerad", "Lasermärkning / bläckstråle OK")
+					@startupCheckToggle("chk_rinser_type", "rinserType", "Rinsertyp rätt inställd", "Rätt sköljmedel / joniserad luft")
+					@startupCheckToggle("chk_refractometer", "refractometer", "Brixkalibrering (refraktometer)", "Nollställd mot vatten före skiftstart")
+				</div>
+				<div class="flex items-center justify-between gap-3 pt-2">
+					<button
+						type="button"
+						@click="step = 1"
+						class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-3 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+					>
+						← Tillbaka
+					</button>
+					<button
+						type="submit"
+						class="rounded-lg bg-emerald-700 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800"
+					>
+						Starta skift ({ data.SelectedLine })
+					</button>
+				</div>
+			</div>
+		</form>
+	</div>
+}
+
+templ startupCheckToggle(inputName, alpineVar, label, desc string) {
+	<div class="flex items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 px-3.5 py-2.5">
+		<input type="hidden" name={ inputName } :value={ alpineVar }/>
+		<div>
+			<div class="text-sm font-semibold text-slate-900 dark:text-slate-100">{ label }</div>
+			<div class="text-xs text-slate-500 dark:text-slate-400">{ desc }</div>
+		</div>
+		<div class="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 shrink-0">
+			<button
+				type="button"
+				@click={ fmt.Sprintf("%s = 'OK'", alpineVar) }
+				:class={ fmt.Sprintf("%s === 'OK' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-300'", alpineVar) }
+				class="rounded-md px-3 py-1.5 text-xs font-bold transition"
+			>
+				OK
+			</button>
+			<button
+				type="button"
+				@click={ fmt.Sprintf("%s = 'EJ OK'", alpineVar) }
+				:class={ fmt.Sprintf("%s === 'EJ OK' ? 'bg-red-600 text-white' : 'text-slate-600 dark:text-slate-300'", alpineVar) }
+				class="rounded-md px-3 py-1.5 text-xs font-bold transition"
+			>
+				EJ OK
+			</button>
+		</div>
+	</div>
+}
+
+// Active Shift Operator Workspace (P01)
+templ ActiveShiftWorkspace(data WorkspaceData) {
+	{{ shift := *data.ActiveShift }}
+	<div
+		class="space-y-4"
+		@open-shift-crew.window="crewOpen = true"
+		@open-end-shift.window="endShiftOpen = true"
+		x-data="{
+			crewOpen: false,
+			endShiftOpen: false,
+			startModalOrder: null,
+			finishMode: '',
+			stopFormOpen: false,
+			controlFormOpen: false,
+			nowHHMM() {
+				const d = new Date();
+				return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+			},
+			toggleStopForm() {
+				this.stopFormOpen = !this.stopFormOpen;
+				if (this.stopFormOpen) {
+					this.$nextTick(() => {
+						if (this.$refs.stopStartTime) this.$refs.stopStartTime.value = this.nowHHMM();
+					});
+				}
+			},
+			toggleControlForm() {
+				this.controlFormOpen = !this.controlFormOpen;
+				if (this.controlFormOpen) {
+					this.$nextTick(() => {
+						const el = this.$refs.controlFormWrap && this.$refs.controlFormWrap.querySelector('input[name=time]');
+						if (el) el.value = this.nowHHMM();
+					});
+				}
+			},
+			openControlFormAndScroll() {
+				this.controlFormOpen = true;
+				this.$nextTick(() => {
+					const el = this.$refs.controlFormWrap && this.$refs.controlFormWrap.querySelector('input[name=time]');
+					if (el) el.value = this.nowHHMM();
+					const sec = document.getElementById('controls-section');
+					if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+				});
+			},
+			openStopFormAndScroll() {
+				this.stopFormOpen = true;
+				this.$nextTick(() => {
+					if (this.$refs.stopStartTime) this.$refs.stopStartTime.value = this.nowHHMM();
+					const sec = document.getElementById('stops-section');
+					if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+				});
+			},
+			scrollToDeviations() {
+				const sec = document.getElementById('deviations-section');
+				if (sec) {
+					sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+					const inp = sec.querySelector('input[name=description]');
+					if (inp) inp.focus();
+				}
+			},
+			openFinishModal(mode) {
+				this.finishMode = mode;
+				this.$nextTick(() => {
+					if (this.$refs.finishStopTime) this.$refs.finishStopTime.value = this.nowHHMM();
+				});
+			}
+		}"
+	>
+		<!-- Active Batch Alerts (1-Hour Timer & Lid-Change Warning) -->
+		if data.ActiveBatch != nil {
+			@ControlTimerBanner(*data.ActiveBatch)
+			if data.LidReminder.Status == "due" || data.LidReminder.Status == "upcoming" || data.LidReminder.Status == "acknowledged" {
+				@LidChangeBanner(data.ActiveBatch.ID, data.LidReminder)
+			}
+		}
+		<!-- Main 2-Column P01 Workspace Grid -->
+		<div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+			<!-- Left Column (7 cols): Unified Batchsekvens (Finished -> Active -> Planned) + Quality Controls -->
+			<div class="lg:col-span-7 space-y-4">
+				<!-- Strict Batch Sequence Panel (SSE Live-Synced with /planning) -->
+				<div
+					hx-ext="sse"
+					sse-connect="/planning/events"
+				>
+					<div
+						id="batch-sequence-panel"
+						hx-get={ fmt.Sprintf("/batches/queue?line=%s", shift.Line) }
+						hx-trigger="sse:orders-updated"
+						hx-swap="innerHTML"
+					>
+						@BatchSequencePanel(data)
+					</div>
+				</div>
+				<!-- Active Batch Controls (Quick Form + Live SSE Cards) -->
+				if data.ActiveBatch != nil {
+					<section id="controls-section" class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 space-y-4 scroll-mt-20">
+						<div class="flex items-center justify-between gap-2 flex-wrap">
+							<h2 class="text-base font-bold text-slate-900 dark:text-slate-100">Kvalitetskontroller</h2>
+							<div class="flex items-center gap-3">
+								<a href={ templ.SafeURL(fmt.Sprintf("/batches/%d?view=a4", data.ActiveBatch.ID)) } class="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline">
+									Öppna KVA-03-01 →
+								</a>
+								<button
+									type="button"
+									@click="toggleControlForm()"
+									class="rounded-lg bg-slate-900 dark:bg-slate-100 px-3 py-1.5 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white"
+									x-text="controlFormOpen ? 'Stäng' : '+ Logga kontroll'"
+								></button>
+							</div>
+						</div>
+						<div
+							x-show="controlFormOpen"
+							x-cloak
+							x-ref="controlFormWrap"
+							@control-saved="controlFormOpen = false"
+							class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 p-3"
+						>
+							@MobileControlForm(*data.ActiveBatch, data.StaffNames, "#workspace-controls-list")
+						</div>
+						<div class="border-t border-slate-200 dark:border-slate-800 pt-4" hx-ext="sse" sse-connect={ fmt.Sprintf("/batches/%d/events", data.ActiveBatch.ID) }>
+							<h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2.5">Loggade kontroller (senaste först)</h3>
+							<div
+								id="workspace-controls-list"
+								hx-get={ fmt.Sprintf("/batches/%d/controls?view=mobile", data.ActiveBatch.ID) }
+								hx-trigger="sse:batch-updated"
+								hx-swap="innerHTML"
+								class="space-y-2.5"
+							>
+								@MobileControlCards(data.ActiveControls)
+							</div>
+						</div>
+					</section>
+				}
+			</div>
+			<!-- Right Column (5 cols): Stops, Auto-Sortbyte & Deviations -->
+			<div class="lg:col-span-5 space-y-4">
+				<!-- Stops & Auto-Sortbyte Panel -->
+				<section id="stops-section" class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 space-y-3 scroll-mt-20">
+					<div class="flex items-center justify-between gap-2">
+						<h2 class="text-base font-bold text-slate-900 dark:text-slate-100">Stopp &amp; Sortbyte</h2>
+						<button
+							type="button"
+							@click="toggleStopForm()"
+							class="rounded-lg bg-slate-900 dark:bg-slate-100 px-3 py-1.5 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white"
+							x-text="stopFormOpen ? 'Stäng' : '+ Logga stopp'"
+						></button>
+					</div>
+					if data.ActiveStop != nil {
+						<div class="rounded-lg bg-red-50 dark:bg-red-950/50 border-2 border-red-400 dark:border-red-600 p-3 space-y-2">
+							<div class="flex items-center justify-between">
+								<span class="text-xs font-bold uppercase tracking-wider text-red-800 dark:text-red-300">Pågående stopp sedan { data.ActiveStop.StartTime }</span>
+								<span class="rounded bg-red-200 dark:bg-red-900/70 px-2 py-0.5 text-xs font-bold text-red-900 dark:text-red-200">{ valOrDash(data.ActiveStop.StopType) }</span>
+							</div>
+							if data.ActiveStop.MachineName != "" || data.ActiveStop.Reason != "" {
+								<div class="text-xs text-red-900 dark:text-red-200">{ data.ActiveStop.MachineName } { data.ActiveStop.Reason }</div>
+							}
+							<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/shifts/%d/stops/%d/end", shift.ID, data.ActiveStop.ID)) } class="flex gap-2">
+								<input type="text" name="reason" value={ data.ActiveStop.Reason } placeholder="Orsak vid avslut..." class="flex-1 rounded border border-red-300 dark:border-red-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs"/>
+								<button type="submit" class="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800">
+									Avsluta stopp
+								</button>
+							</form>
+						</div>
+					}
+					<!-- New / Log Stop Form -->
+					<div x-show="stopFormOpen" x-cloak @stop-saved="stopFormOpen = false" class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3">
+						<form
+							method="POST"
+							action={ templ.SafeURL(fmt.Sprintf("/shifts/%d/stops", shift.ID)) }
+							hx-post={ fmt.Sprintf("/shifts/%d/stops", shift.ID) }
+							hx-swap="none"
+							data-offline-queue="stop"
+							data-offline-label="Stopp"
+							class="space-y-2.5 text-xs"
+						>
+							<input type="hidden" name="client_id"/>
+							<input type="hidden" name="line" value={ shift.Line }/>
+							if data.ActiveBatch != nil {
+								<input type="hidden" name="batch_id" value={ strconv.FormatInt(data.ActiveBatch.ID, 10) }/>
+								<input type="hidden" name="banco_art" value={ data.ActiveBatch.BancoArt }/>
+							}
+							<div class="grid grid-cols-2 gap-2">
+								<div>
+									<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Stopptyp</label>
+									<select name="stop_type" required class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5">
+										for _, st := range production.StopTypes {
+											<option value={ st }>{ st }</option>
+										}
+									</select>
+								</div>
+								<div>
+									<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Maskin</label>
+									<select name="machine_id" class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5">
+										<option value="">Ingen specifik</option>
+										for _, m := range data.LineMachines {
+											<option value={ strconv.FormatInt(m.ID, 10) }>{ m.Name }</option>
+										}
+									</select>
+								</div>
+							</div>
+							<div>
+								<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Orsak / beskrivning</label>
+								<input name="reason" type="text" placeholder="Beskriv stopporsak..." class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5"/>
+							</div>
+							<div class="grid grid-cols-2 gap-2">
+								<div>
+									<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Starttid</label>
+									<input name="start_time" type="time" x-ref="stopStartTime" class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono"/>
+								</div>
+								<div>
+									<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Sluttid (lämna tom = aktivt)</label>
+									<input name="stop_time" type="time" class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono"/>
+								</div>
+							</div>
+							<button type="submit" class="w-full rounded-lg bg-slate-900 dark:bg-slate-100 py-2 text-xs font-bold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
+								Spara stopp
+							</button>
+						</form>
+					</div>
+					<!-- Shift Stops List -->
+					<div class="space-y-2">
+						if len(data.ShiftStops) == 0 {
+							<p class="text-xs text-slate-500 dark:text-slate-400 text-center py-3">Inga stopp loggade på detta skift ännu.</p>
+						} else {
+							for _, st := range data.ShiftStops {
+								<div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-2.5 text-xs space-y-1.5">
+									<div class="flex items-center justify-between gap-2">
+										<div class="flex items-center gap-1.5 flex-wrap">
+											<span class="rounded bg-slate-200 dark:bg-slate-700 px-1.5 py-0.5 font-bold text-slate-800 dark:text-slate-200">{ valOrDash(st.StopType) }</span>
+											if st.AutoLogged {
+												<span class="rounded bg-sky-100 dark:bg-sky-900/50 text-sky-800 dark:text-sky-300 px-1.5 py-0.5 text-[10px] font-semibold">Auto</span>
+											}
+											<span class="font-mono text-slate-700 dark:text-slate-300">
+												{ valOrDash(st.StartTime) }
+												if st.StopTime != "" {
+													<span>–{ st.StopTime }</span>
+												}
+											</span>
+											if st.DurationMin != "" {
+												<span class="font-mono font-bold text-slate-900 dark:text-slate-100">{ st.DurationMin } min</span>
+											}
+										</div>
+										<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/shifts/%d/stops/%d/delete", shift.ID, st.ID)) }>
+											<button type="submit" class="text-slate-400 hover:text-red-700 dark:hover:text-red-400 font-bold px-1" title="Ta bort stopp">×</button>
+										</form>
+									</div>
+									<div class="text-slate-700 dark:text-slate-300">
+										if st.MachineName != "" {
+											<strong class="text-slate-900 dark:text-slate-100">{ st.MachineName }:</strong>
+										}
+										<span> { valOrDash(st.Reason) }</span>
+									</div>
+								</div>
+							}
+						}
+					</div>
+				</section>
+				<!-- Deviations Panel -->
+				<section id="deviations-section" class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 space-y-3 scroll-mt-20">
+					<h2 class="text-base font-bold text-slate-900 dark:text-slate-100">Avvikelser på skiftet</h2>
+					<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/shifts/%d/deviations", shift.ID)) } class="space-y-2 text-xs">
+						<input type="hidden" name="redirect" value={ fmt.Sprintf("/batches?line=%s", shift.Line) }/>
+						<div class="grid grid-cols-3 gap-2">
+							<input name="banco_art" type="text" value={ activeBatchArt(data.ActiveBatch) } placeholder="Art.nr" class="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono"/>
+							<input name="amount" type="number" placeholder="Antal burk" class="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono"/>
+							<input name="signed_by" type="text" list="staff-list" placeholder="Signatur" class="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5"/>
+						</div>
+						<div class="flex gap-2">
+							<input name="description" type="text" required placeholder="Beskriv avvikelse..." class="flex-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5"/>
+							<button type="submit" class="rounded-lg bg-slate-900 dark:bg-slate-100 px-3 py-1.5 font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white">Lägg till</button>
+						</div>
+					</form>
+					if len(data.ShiftDeviations) > 0 {
+						<div class="space-y-1.5">
+							for _, d := range data.ShiftDeviations {
+								<div class="flex items-start justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 px-2.5 py-2 text-xs">
+									<div>
+										<span class="font-mono font-semibold text-slate-700 dark:text-slate-300">{ valOrDash(d.BancoArt) }</span>
+										<span class="text-slate-900 dark:text-slate-100"> · { d.Description }</span>
+										if d.Amount != "" {
+											<span class="font-mono text-slate-600 dark:text-slate-400"> ({ d.Amount } st)</span>
+										}
+									</div>
+									<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/shifts/%d/deviations/%d/delete", shift.ID, d.ID)) }>
+										<input type="hidden" name="redirect" value={ fmt.Sprintf("/batches?line=%s", shift.Line) }/>
+										<button type="submit" class="text-slate-400 hover:text-red-700 dark:hover:text-red-400 font-bold px-1">×</button>
+									</form>
+								</div>
+							}
+						</div>
+					}
+				</section>
+				<!-- Shift Batches Summary -->
+				if len(data.ShiftBatches) > 0 {
+					<section class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 space-y-2.5">
+						<h2 class="text-sm font-bold text-slate-900 dark:text-slate-100">Batcher på detta skift</h2>
+						<div class="space-y-2">
+							for _, sb := range data.ShiftBatches {
+								<div class="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs">
+									<div class="min-w-0">
+										<div class="font-mono font-bold text-slate-900 dark:text-slate-100">{ sb.BatchNumber }</div>
+										<div class="text-slate-600 dark:text-slate-400 truncate">{ sb.ArticleName }</div>
+									</div>
+									<div class="flex items-center gap-1.5 shrink-0">
+										<span class={ "rounded-full px-2 py-0.5 text-[10px] font-bold " + batchStatusClass(sb.Status) }>{ batchStatusLabel(sb.Status) }</span>
+										<a href={ templ.SafeURL(fmt.Sprintf("/batches/%d?view=a4", sb.ID)) } class="rounded border border-slate-300 dark:border-slate-700 px-2 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800">KVA</a>
+									</div>
+								</div>
+							}
+						</div>
+					</section>
+				}
+			</div>
+		</div>
+		<!-- Start Batch Modal (Alpine) -->
+		<div x-show="startModalOrder" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4">
+			<div @click.away="startModalOrder = null" class="w-full max-w-lg rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+				<div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70">
+					<div>
+						<h3 class="text-base font-bold text-slate-900 dark:text-slate-100">Starta ny batch ({ shift.Line })</h3>
+						<p class="text-xs text-slate-600 dark:text-slate-400" x-text="startModalOrder ? (startModalOrder.bancoArt + ' · ' + startModalOrder.name) : ''"></p>
+					</div>
+					<button type="button" @click="startModalOrder = null" class="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 font-bold text-lg px-2">×</button>
+				</div>
+				<form method="POST" action="/batches/start" class="p-5 space-y-4 text-sm">
+					<input type="hidden" name="line" value={ shift.Line }/>
+					<input type="hidden" name="order_id" :value="startModalOrder?.id || ''"/>
+					<input type="hidden" name="banco_art" :value="startModalOrder?.bancoArt || ''"/>
+					<div class="grid grid-cols-2 gap-3">
+						<div>
+							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Batchnummer</label>
+							<input name="batch_number" required :value="startModalOrder?.suggestedCode || ''" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Bäst före (auto BBF)</label>
+							<input name="best_before" type="date" required :value="startModalOrder?.suggestedBB || ''" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"/>
+						</div>
+					</div>
+					<div class="grid grid-cols-2 gap-3">
+						<div>
+							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Räkneverk start</label>
+							<input name="start_count" type="number" min="0" :value="startModalOrder?.startCount ?? 0" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Batchnr lock (valfri)</label>
+							<input name="lid_batch_no" type="text" placeholder="t.ex. Silver 261007L21" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+						</div>
+					</div>
+					<div x-data>
+						<input type="hidden" name="gtin" x-ref="gtinInput"/>
+						<sub-barcode-scanner
+							label="GTIN / Streckkod (valfri verifiering)"
+							:expected="startModalOrder?.gtin || ''"
+							allowOverride
+							@value-change="$refs.gtinInput.value = ($event.detail && $event.detail.value) || ''"
+						></sub-barcode-scanner>
+					</div>
+					<div class="flex justify-end gap-2 pt-2">
+						<button type="button" @click="startModalOrder = null" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200">Avbryt</button>
+						<button type="submit" class="rounded-lg bg-emerald-700 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-800">Starta batch &amp; frys BOM</button>
+					</div>
+				</form>
+			</div>
+		</div>
+		<!-- Finish / Handover Batch Modal -->
+		if data.ActiveBatch != nil {
+			@FinishBatchModal(*data.ActiveBatch)
+		}
+		<!-- Shift Crew & Startup Checks Modal (triggered from Skift & Linje / Hamburger menu) -->
+		<div x-show="crewOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4">
+			<div @click.away="crewOpen = false" class="w-full max-w-2xl rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden max-h-[90vh] overflow-y-auto">
+				<div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between">
+					<div>
+						<h3 class="text-base font-bold text-slate-900 dark:text-slate-100">Skiftdata &amp; Checklista</h3>
+						<p class="text-xs font-mono text-slate-500 dark:text-slate-400">{ shift.Line } · { shift.ShiftType } · { shift.ShiftRef }</p>
+					</div>
+					<button type="button" @click="crewOpen = false" class="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 font-bold text-lg px-2">×</button>
+				</div>
+				<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/shifts/%d/update", shift.ID)) } class="p-5 space-y-4 text-xs">
+					<input type="hidden" name="redirect" value={ fmt.Sprintf("/batches?line=%s", shift.Line) }/>
+					<div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+						<div>
+							<label class="block font-bold text-amber-900 dark:text-amber-300 mb-1">Op1 (Skiftledare)</label>
+							<input name="crew_p01" list="staff-list" value={ shift.Crew.P01 } class="w-full rounded border border-amber-300 dark:border-amber-700 bg-amber-50/40 dark:bg-amber-950/30 text-slate-900 dark:text-slate-100 px-2.5 py-2 font-semibold"/>
+						</div>
+						<div>
+							<label class="block font-medium text-slate-600 dark:text-slate-400 mb-1">P02</label>
+							<input name="crew_p02" list="staff-list" value={ shift.Crew.P02 } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2"/>
+						</div>
+						<div>
+							<label class="block font-medium text-slate-600 dark:text-slate-400 mb-1">P03</label>
+							<input name="crew_p03" list="staff-list" value={ shift.Crew.P03 } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2"/>
+						</div>
+						<div>
+							<label class="block font-medium text-slate-600 dark:text-slate-400 mb-1">P04</label>
+							<input name="crew_p04" list="staff-list" value={ shift.Crew.P04 } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2"/>
+						</div>
+						<div>
+							<label class="block font-medium text-slate-600 dark:text-slate-400 mb-1">Mixer</label>
+							<input name="crew_mixer" list="staff-list" value={ shift.Crew.Mixer } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2"/>
+						</div>
+						<div>
+							<label class="block font-medium text-slate-600 dark:text-slate-400 mb-1">Truck</label>
+							<input name="crew_warehouse" list="staff-list" value={ shift.Crew.Warehouse } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2"/>
+						</div>
+					</div>
+					<div class="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+						@inlineCheckSelect("chk_cip", "CIP", shift.Checklist.CIPCheck)
+						@inlineCheckSelect("chk_des_filler", "Klorskum", shift.Checklist.DesFiller)
+						@inlineCheckSelect("chk_fill_level", "Fyllhöjd", shift.Checklist.FillLevel)
+						@inlineCheckSelect("chk_date_marker", "Datummärk.", shift.Checklist.DateMarker)
+						@inlineCheckSelect("chk_rinser_type", "Rinser", shift.Checklist.RinserType)
+						@inlineCheckSelect("chk_refractometer", "Brixkal.", shift.Checklist.Refractometer)
+					</div>
+					<div class="flex justify-end gap-2 pt-2">
+						<button type="button" @click="crewOpen = false" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200">Avbryt</button>
+						<button type="submit" class="rounded-lg bg-slate-900 dark:bg-slate-100 px-5 py-2 text-xs font-bold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
+							Spara skiftdata
+						</button>
+					</div>
+				</form>
+			</div>
+		</div>
+		<!-- End Shift Modal -->
+		<div x-show="endShiftOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4">
+			<div @click.away="endShiftOpen = false" class="w-full max-w-md rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+				<div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between">
+					<h3 class="text-base font-bold text-slate-900 dark:text-slate-100">Avsluta skift { shift.ShiftRef }</h3>
+					<button type="button" @click="endShiftOpen = false" class="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 font-bold text-lg px-2">×</button>
+				</div>
+				<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/shifts/%d/end", shift.ID)) } class="p-5 space-y-4">
+					<input type="hidden" name="line" value={ shift.Line }/>
+					<p class="text-sm text-slate-600 dark:text-slate-400">
+						Eventuellt pågående stopp stängs automatiskt. Skiftets Tappningsrapport sparas och finns kvar under Historik.
+					</p>
+					<div>
+						<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Skiftkommentar (valfri)</label>
+						<textarea name="comment" rows="2" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"></textarea>
+					</div>
+					<div class="flex justify-end gap-2">
+						<button type="button" @click="endShiftOpen = false" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200">Avbryt</button>
+						<button type="submit" class="rounded-lg bg-red-700 px-5 py-2 text-xs font-bold text-white hover:bg-red-800">Avsluta skift</button>
+					</div>
+				</form>
+			</div>
+		</div>
+	</div>
+}
+
+templ inlineCheckSelect(name, label, val string) {
+	<div>
+		<label class="block font-medium text-slate-600 dark:text-slate-400 mb-1">{ label }</label>
+		<select name={ name } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5">
+			<option value="" selected?={ val == "" }>–</option>
+			<option value="OK" selected?={ val == "OK" }>OK</option>
+			<option value="EJ OK" selected?={ val == "EJ OK" }>EJ OK</option>
+		</select>
+	</div>
+}
+
+templ LidChangeBanner(batchID int64, r production.LidChangeReminder) {
+	if r.Status == "due" {
+		<div class="rounded-xl border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+			<div class="space-y-0.5">
+				<div class="text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">Lockbyte krävs snart (~{ formatIntSV(r.RemainingCans) } burkar kvar)</div>
+				<div class="text-sm font-semibold text-amber-950 dark:text-amber-100">
+					Nuvarande lock: <span class="font-mono">{ r.CurrentLid }</span> → Nästa ({ r.NextOrderArt }): <span class="font-mono">{ r.NextLid }</span>
+				</div>
+			</div>
+			<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/batches/%d/ack-lid-change", batchID)) }>
+				<button type="submit" class="rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700">
+					Bekräfta lockbyte
+				</button>
+			</form>
+		</div>
+	} else if r.Status == "upcoming" {
+		<div class="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/60 dark:bg-amber-950/40 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+			<span>
+				<strong>Kommande lockbyte:</strong> { r.CurrentLid } → { r.NextLid } vid ca <strong class="font-mono">{ formatIntSV(r.ChangeAtCount) }</strong> burkar ({ formatIntSV(r.RemainingCans) } kvar)
+			</span>
+		</div>
+	} else if r.Status == "acknowledged" {
+		<div class="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/50 px-4 py-2 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+			Lockbyte bekräftat ({ r.CurrentLid } → { r.NextLid }).
+		</div>
+	}
+}
+
+templ ActiveBatchCard(b BatchDetail) {
+	{{ prod := parseIntSafe(b.ProducedUnits) }}
+	{{ pct := progressPct(prod, b.OrderAmount) }}
+	<div class="bg-emerald-50/50 dark:bg-emerald-950/30 rounded-xl border-2 border-emerald-500 dark:border-emerald-500/80 shadow-sm p-4 space-y-3">
+		<div class="flex flex-wrap items-start justify-between gap-3">
+			<div class="min-w-0 flex-1 space-y-1">
+				<div class="flex items-center gap-2 flex-wrap">
+					<span class="inline-flex items-center gap-1 rounded-full border border-emerald-300 dark:border-emerald-700 bg-emerald-100/80 dark:bg-emerald-900/60 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-200">
+						<svg class="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
+							<path d="M8 5v14l11-7z"></path>
+						</svg>
+						Aktiv batch
+					</span>
+					<span class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">PÅGÅENDE</span>
+				</div>
+				<h3 class="text-base font-bold text-slate-900 dark:text-slate-100 leading-snug">
+					<span class="font-mono">{ b.BatchNumber }</span>
+					<span class="text-slate-400 dark:text-slate-500 mx-1">–</span>
+					<span>{ b.BancoArt } { b.ArticleName }</span>
+				</h3>
+				<div class="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+					<span>Start: <strong class="font-mono text-slate-800 dark:text-slate-100">{ valOrDash(b.StartTime) }</strong></span>
+					<span class="text-slate-300 dark:text-slate-600">·</span>
+					<span>Bäst före: <strong class="font-mono text-slate-800 dark:text-slate-100">{ valOrDash(b.BestBefore) }</strong></span>
+					if b.BomSnapshot.LidType != "" {
+						<span class="text-slate-300 dark:text-slate-600">·</span>
+						<span>Lock: <strong class="text-slate-800 dark:text-slate-100">{ b.BomSnapshot.LidType }</strong></span>
+					}
+				</div>
+				<div class="text-xs text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+					<span>Riktvärden:</span>
+					<span>Brix <strong class="font-mono text-slate-800 dark:text-slate-200">{ valOrDash(b.BrixSpec.Label) }</strong></span>
+					<span class="text-slate-300 dark:text-slate-600">|</span>
+					<span>CO2 <strong class="font-mono text-slate-800 dark:text-slate-200">{ valOrDash(b.CO2Spec.Label) }</strong> g/l</span>
+					<span class="text-slate-300 dark:text-slate-600">|</span>
+					<span>Pastör <strong class="font-mono text-slate-800 dark:text-slate-200">{ valOrDash(b.PasteurSpec.Label) }</strong></span>
+				</div>
+			</div>
+			<div class="flex items-center gap-1.5 shrink-0">
+				<button
+					type="button"
+					hx-get={ fmt.Sprintf("/batches/%d/bom", b.ID) }
+					hx-target="#modal-root"
+					hx-swap="innerHTML"
+					class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-700"
+					title="Visa fryst BOM & Recept (markerar Produktblad OK)"
+					aria-label="Visa fryst BOM och Recept"
+				>
+					<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+						<circle cx="12" cy="12" r="10"></circle>
+						<path d="M12 16v-4M12 8h.01"></path>
+					</svg>
+				</button>
+				<a
+					href={ templ.SafeURL(fmt.Sprintf("/batches/%d?view=a4", b.ID)) }
+					class="inline-flex h-9 items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+				>
+					KVA-03-01
+				</a>
+			</div>
+		</div>
+		if b.OrderAmount > 0 {
+			<div class="flex items-center gap-3">
+				<div class="text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
+					Antal: <strong class="font-mono text-slate-900 dark:text-slate-100">{ formatIntSV(prod) } / { formatIntSV(b.OrderAmount) } st</strong>
+					<span class="font-mono text-slate-500 dark:text-slate-400 ml-1">({ strconv.Itoa(pct) }%)</span>
+				</div>
+				<div class="h-2 flex-1 rounded-full bg-slate-200 dark:bg-emerald-950 overflow-hidden">
+					<div class="h-full bg-emerald-600 dark:bg-emerald-500 rounded-full transition-all" style={ fmt.Sprintf("width:%d%%", pct) }></div>
+				</div>
+			</div>
+		}
+		<div class="flex flex-wrap items-center gap-2 pt-1">
+			<button
+				type="button"
+				@click="openControlFormAndScroll()"
+				class="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3 py-2 text-xs font-bold text-white shadow-sm hover:bg-sky-800"
+			>
+				<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+					<path d="M9 3h6"></path>
+					<path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"></path>
+				</svg>
+				Kontroll
+			</button>
+			<button
+				type="button"
+				@click="openStopFormAndScroll()"
+				class="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-2 text-xs font-bold text-white shadow-sm hover:bg-red-700"
+			>
+				<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+					<circle cx="12" cy="12" r="9"></circle>
+					<rect x="9" y="9" width="6" height="6" fill="currentColor"></rect>
+				</svg>
+				Stopp
+			</button>
+			<button
+				type="button"
+				@click="scrollToDeviations()"
+				class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+			>
+				<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+					<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+					<line x1="12" y1="9" x2="12" y2="13"></line>
+					<line x1="12" y1="17" x2="12.01" y2="17"></line>
+				</svg>
+				Avvikelse
+			</button>
+			<button
+				type="button"
+				@click="openFinishModal('handover')"
+				title="Överlämna till nästa skift"
+				aria-label="Överlämna till nästa skift"
+				class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+			>
+				<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+					<polyline points="23 4 23 10 17 10"></polyline>
+					<polyline points="1 20 1 14 7 14"></polyline>
+					<path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+				</svg>
+				Överlämna
+			</button>
+			<button
+				type="button"
+				@click="openFinishModal('finish')"
+				class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-800"
+			>
+				<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+					<polyline points="20 6 9 17 4 12"></polyline>
+				</svg>
+				Slutför batch
+			</button>
+		</div>
+	</div>
+}
+
+templ FinishBatchModal(b BatchDetail) {
+	<div x-show="finishMode !== ''" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4">
+		<div @click.away="finishMode = ''" class="w-full max-w-lg rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden max-h-[90vh] overflow-y-auto">
+			<div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between">
+				<div>
+					<h3 class="text-base font-bold text-slate-900 dark:text-slate-100" x-text="finishMode === 'handover' ? 'Överlämna batch till nästa skift' : 'Slutför batch'"></h3>
+					<p class="text-xs text-slate-600 dark:text-slate-400 font-mono">{ b.BatchNumber } · { b.ArticleName }</p>
+				</div>
+				<button type="button" @click="finishMode = ''" class="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 font-bold text-lg px-2">×</button>
+			</div>
+			<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/batches/%d/finish", b.ID)) } class="p-5 space-y-4 text-sm">
+				<input type="hidden" name="handover" :value="finishMode === 'handover' ? 'true' : 'false'"/>
+				<div x-show="finishMode === 'handover'" class="rounded-lg bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800/70 px-3.5 py-2.5 text-xs text-sky-900 dark:text-sky-200">
+					Avslutar innevarande skifts batch och behåller ordern som <strong>Pågående</strong> så nästa skift kan ta vid direkt.
+				</div>
+				<div class="grid grid-cols-2 gap-3">
+					<div>
+						<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Stopptid</label>
+						<input name="stop_time" type="time" x-ref="finishStopTime" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"/>
+					</div>
+					<div>
+						<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Räkneverk stopp (start: { strconv.Itoa(b.StartCount) })</label>
+						<input name="stop_count" type="number" min={ strconv.Itoa(b.StartCount) } value={ b.StopCount } required class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"/>
+					</div>
+				</div>
+				<div x-show="finishMode === 'finish'" class="space-y-3">
+					<div>
+						<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Orderstatus efter avslut</label>
+						<select name="order_finished" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm">
+							<option value="true" selected>Ordern är klar (markera Klar)</option>
+							<option value="false">Fortsätter senare (behåll Pågående)</option>
+						</select>
+					</div>
+					<div class="grid grid-cols-2 gap-3">
+						<div>
+							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Tomburk pallar</label>
+							<input name="empties_pallets" type="number" min="0" value={ b.EmptiesPallets } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Tomburk lager</label>
+							<input name="empties_layers" type="number" min="0" value={ b.EmptiesLayers } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Fullgods pallar</label>
+							<input name="product_pallets" type="number" min="0" value={ b.ProductPallets } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Fullgods kolli</label>
+							<input name="product_dfps" type="number" min="0" value={ b.ProductDfps } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"/>
+						</div>
+					</div>
+					<div class="grid grid-cols-2 gap-3">
+						<div>
+							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Batchnr lock</label>
+							<input name="lid_batch_no" type="text" value={ b.LidBatchNo } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">HL in till tank</label>
+							<input name="liquid_amount" type="text" inputmode="decimal" value={ b.LiquidAmount } placeholder="t.ex. 120.5" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"/>
+						</div>
+					</div>
+				</div>
+				<div>
+					<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Notering / kommentar</label>
+					<textarea name="comment" rows="2" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm">{ b.Comment }</textarea>
+				</div>
+				<div class="flex justify-end gap-2 pt-2">
+					<button type="button" @click="finishMode = ''" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200">Avbryt</button>
+					<button
+						type="submit"
+						class="rounded-lg bg-slate-900 dark:bg-slate-100 px-5 py-2 text-xs font-bold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white"
+						x-text="finishMode === 'handover' ? 'Bekräfta överlämning' : 'Slutför batch'"
+					></button>
+				</div>
+			</form>
+		</div>
+	</div>
+}
+
+// History & Reports Tab (Recent Batches + Recent Shifts)
+templ BatchesHistoryTab(data WorkspaceData) {
+	<div class="space-y-6">
+		<!-- Recent Batches -->
+		<section class="space-y-2">
+			<div class="flex items-center justify-between">
+				<h2 class="text-lg font-bold text-slate-900 dark:text-slate-100">Senaste 50 batcherna</h2>
+				<span class="text-xs text-slate-500 dark:text-slate-400">Klicka på KVA-03-01 eller Mobilvy</span>
+			</div>
+			<div class="overflow-x-auto bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+				<table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-sm">
+					<thead class="bg-slate-50 dark:bg-slate-800/70 text-left text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+						<tr>
+							<th class="px-4 py-3">Batchnr</th>
+							<th class="px-4 py-3">Artikel</th>
+							<th class="px-4 py-3">Linje</th>
+							<th class="px-4 py-3">Datum / Skift</th>
+							<th class="px-4 py-3 text-right">Brix / CO2</th>
+							<th class="px-4 py-3 text-right">Kontr.</th>
+							<th class="px-4 py-3">Status</th>
+							<th class="px-4 py-3 text-right">Rapporter</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-slate-100 dark:divide-slate-800/70">
+						if len(data.RecentBatches) == 0 {
+							<tr>
+								<td colspan="8" class="px-4 py-8 text-center text-slate-500 dark:text-slate-400">Inga batcher hittades.</td>
+							</tr>
+						} else {
+							for _, b := range data.RecentBatches {
+								<tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+									<td class="px-4 py-2.5 font-mono font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
+										<a href={ templ.SafeURL(fmt.Sprintf("/batches/%d", b.ID)) } class="hover:underline">{ b.BatchNumber }</a>
+									</td>
+									<td class="px-4 py-2.5">
+										<div class="font-medium text-slate-900 dark:text-slate-100">{ valOrDash(b.ArticleName) }</div>
+										<div class="text-xs text-slate-500 dark:text-slate-400 font-mono">{ valOrDash(b.BancoArt) }</div>
+									</td>
+									<td class="px-4 py-2.5 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">{ valOrDash(b.Line) }</td>
+									<td class="px-4 py-2.5 text-slate-700 dark:text-slate-300 whitespace-nowrap">
+										<span>{ valOrDash(b.BatchDate) }</span>
+										if b.Shift != "" {
+											<span class="ml-1 rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-xs font-medium text-slate-600 dark:text-slate-300">{ b.Shift }</span>
+										}
+									</td>
+									<td class="px-4 py-2.5 text-right font-mono text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
+										{ valOrDash(b.BrixNominal) } / { valOrDash(b.CO2Nominal) }
+									</td>
+									<td class="px-4 py-2.5 text-right font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">{ strconv.Itoa(b.ControlCount) }</td>
+									<td class="px-4 py-2.5 whitespace-nowrap">
+										<span class={ "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium " + batchStatusClass(b.Status) }>
+											{ batchStatusLabel(b.Status) }
+										</span>
+									</td>
+									<td class="px-4 py-2.5 text-right whitespace-nowrap space-x-1.5">
+										<a href={ templ.SafeURL(fmt.Sprintf("/batches/%d?view=mobile", b.ID)) } class="inline-flex items-center rounded-md bg-slate-900 dark:bg-slate-100 px-2.5 py-1 text-xs font-medium text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white">Mobil</a>
+										<a href={ templ.SafeURL(fmt.Sprintf("/batches/%d?view=a4", b.ID)) } class="inline-flex items-center rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">KVA-03-01</a>
+										if b.ShiftID > 0 {
+											<a href={ templ.SafeURL(fmt.Sprintf("/shifts/%d", b.ShiftID)) } class="inline-flex items-center rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Skift</a>
+										}
+									</td>
+								</tr>
+							}
+						}
+					</tbody>
+				</table>
+			</div>
+		</section>
+		<!-- Recent Shifts (Tappningsrapporter) -->
+		<section class="space-y-2">
+			<h2 class="text-lg font-bold text-slate-900 dark:text-slate-100">Senaste 20 skiften (Tappningsrapporter)</h2>
+			<div class="overflow-x-auto bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+				<table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-sm">
+					<thead class="bg-slate-50 dark:bg-slate-800/70 text-left text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+						<tr>
+							<th class="px-4 py-2.5">Skiftref</th>
+							<th class="px-4 py-2.5">Linje</th>
+							<th class="px-4 py-2.5">Datum / Skift</th>
+							<th class="px-4 py-2.5">P01 / Bemanning</th>
+							<th class="px-4 py-2.5">Status</th>
+							<th class="px-4 py-2.5 text-right">Rapport</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-slate-100 dark:divide-slate-800/70">
+						for _, s := range data.RecentShifts {
+							<tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+								<td class="px-4 py-2.5 font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">{ s.ShiftRef }</td>
+								<td class="px-4 py-2.5 font-mono text-slate-700 dark:text-slate-300">{ valOrDash(s.Line) }</td>
+								<td class="px-4 py-2.5 text-slate-700 dark:text-slate-300">{ valOrDash(s.Date) } · { valOrDash(s.ShiftType) }</td>
+								<td class="px-4 py-2.5 text-slate-600 dark:text-slate-400 text-xs">{ valOrDash(s.Crew.P01) }</td>
+								<td class="px-4 py-2.5">
+									if s.Status == "active" {
+										<span class="rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 text-xs font-semibold">Aktivt</span>
+									} else {
+										<span class="rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 text-xs font-medium">Avslutat</span>
+									}
+								</td>
+								<td class="px-4 py-2.5 text-right">
+									<a href={ templ.SafeURL(fmt.Sprintf("/shifts/%d", s.ID)) } class="inline-flex items-center rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">
+										Tappningsrapport
+									</a>
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	</div>
+}
+
+// BOM & Recipe Info Modal (HTMX fragment mounted in #modal-root)
+templ BomModalFragment(m BomModalData) {
+	<div
+		class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4"
+		onclick="if(event.target === this) this.remove()"
+	>
+		<div class="w-full max-w-2xl rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden max-h-[90vh] overflow-y-auto">
+			<div class="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70">
+				<div>
+					<div class="flex items-center gap-2 flex-wrap mb-1">
+						<span class="rounded-full bg-sky-100 dark:bg-sky-900/50 text-sky-800 dark:text-sky-300 px-2.5 py-0.5 text-[11px] font-bold">BOM &amp; Recept</span>
+						<span class="rounded-full bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 text-[11px] font-mono font-semibold">Art. { valOrDash(m.Bom.BancoArt) }</span>
+						if m.MarkedProductSheet {
+							<span class="rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300 px-2.5 py-0.5 text-[11px] font-bold">Kontroll Produktblad = OK</span>
+						}
+					</div>
+					<h3 class="text-base font-bold text-slate-900 dark:text-slate-100">{ m.Title }</h3>
+					if m.Subtitle != "" {
+						<p class="text-xs text-slate-500 dark:text-slate-400">{ m.Subtitle }</p>
+					}
+				</div>
+				<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-bold text-xl px-2">×</button>
+			</div>
+			<div class="p-5 space-y-4 text-sm">
+				if m.PlannerComment != "" {
+					<div class="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+						<strong>Planerarkommentar:</strong> { m.PlannerComment }
+					</div>
+				}
+				<!-- Förpackning & BOM -->
+				{{ tol := production.EvaluateControlTolerances(m.Bom, nil, nil, nil, nil) }}
+				{{ recipe := production.ResolveDriveRecipeLinks(m.Bom.RecipeFile) }}
+				if recipe != nil {
+					<div class="rounded-lg border border-sky-200 dark:border-sky-800/70 bg-sky-50 dark:bg-sky-950/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+						<div class="min-w-0">
+							<div class="font-bold text-sky-950 dark:text-sky-200">Tapprecept (PDF)</div>
+							<div class="font-mono text-[11px] text-sky-700 dark:text-sky-300 truncate">{ recipe.Label }</div>
+						</div>
+						<a
+							href={ templ.SafeURL(recipe.ViewURL) }
+							target="_blank"
+							rel="noopener noreferrer"
+							class="inline-flex items-center gap-1 rounded-md bg-sky-700 px-3 py-1.5 font-semibold text-white hover:bg-sky-800"
+						>
+							Öppna recept
+						</a>
+					</div>
+				}
+				<div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3.5 space-y-2">
+					<div class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Förpackning &amp; BOM</div>
+					<div class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+						<div><div class="text-slate-500 dark:text-slate-400">Burk / Flaska</div><div class="font-semibold text-slate-900 dark:text-slate-100">{ valOrDash(m.Bom.CanType) }</div></div>
+						<div><div class="text-slate-500 dark:text-slate-400">Lock / Kork</div><div class="font-semibold text-slate-900 dark:text-slate-100">{ valOrDash(m.Bom.LidType) }</div></div>
+						<div><div class="text-slate-500 dark:text-slate-400">Storlek</div><div class="font-mono font-semibold text-slate-900 dark:text-slate-100">{ valOrDash(m.Bom.ProductSizeML) } ml</div></div>
+						<div><div class="text-slate-500 dark:text-slate-400">Tråg / DFP</div><div class="font-semibold text-slate-900 dark:text-slate-100">{ valOrDash(m.Bom.DFPTray) }</div></div>
+						<div><div class="text-slate-500 dark:text-slate-400">Antal / tråg</div><div class="font-mono font-semibold text-slate-900 dark:text-slate-100">{ intOrDash(m.Bom.DFPSize) }</div></div>
+						<div>
+							<div class="text-slate-500 dark:text-slate-400">Tråg / pall</div>
+							<div class="font-mono font-semibold text-slate-900 dark:text-slate-100">
+								{ intOrDash(m.Bom.DFPsPerPallet) }
+								if m.Bom.DFPSize > 0 && m.Bom.DFPsPerPallet > 0 {
+									<span class="text-slate-500 dark:text-slate-400 font-normal"> ({ formatIntSV(m.Bom.DFPSize * m.Bom.DFPsPerPallet) } st)</span>
+								}
+							</div>
+						</div>
+						<div><div class="text-slate-500 dark:text-slate-400">Palltyp</div><div class="font-semibold text-slate-900 dark:text-slate-100">{ valOrDash(m.Bom.PalletType) }</div></div>
+						<div>
+							<div class="text-slate-500 dark:text-slate-400">Burketikett</div>
+							<div class="font-semibold text-slate-900 dark:text-slate-100">
+								if m.Bom.HasCanLabel {
+									Ja
+									if m.Bom.CanLabelName != "" {
+										<span class="font-normal text-slate-600 dark:text-slate-400"> ({ m.Bom.CanLabelName })</span>
+									}
+								} else {
+									Nej
+								}
+							</div>
+						</div>
+						<div><div class="text-slate-500 dark:text-slate-400">Bäst före-dagar</div><div class="font-mono font-semibold text-slate-900 dark:text-slate-100">{ intOrDash(m.Bom.BBDays) }</div></div>
+						<div><div class="text-slate-500 dark:text-slate-400">Batchprefix</div><div class="font-mono font-semibold text-slate-900 dark:text-slate-100">{ valOrDash(m.Bom.BatchPrefix) }</div></div>
+						<div><div class="text-slate-500 dark:text-slate-400">GTIN (Burk)</div><div class="font-mono font-semibold text-slate-900 dark:text-slate-100">{ valOrDash(m.Bom.GTIN) }</div></div>
+						<div><div class="text-slate-500 dark:text-slate-400">GTIN (DFP)</div><div class="font-mono font-semibold text-slate-900 dark:text-slate-100">{ valOrDash(m.Bom.GTINDfp) }</div></div>
+						if m.Bom.GTINPallet != "" {
+							<div><div class="text-slate-500 dark:text-slate-400">GTIN (Pall)</div><div class="font-mono font-semibold text-slate-900 dark:text-slate-100">{ m.Bom.GTINPallet }</div></div>
+						}
+					</div>
+				</div>
+				<!-- Riktvärden, Toleranser & Maskininställningar -->
+				<div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3.5 space-y-2">
+					<div class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Riktvärden, Toleranser &amp; Maskininställningar</div>
+					<div class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+						<div>
+							<div class="text-slate-500 dark:text-slate-400">Brix</div>
+							<div class="font-mono font-bold text-slate-900 dark:text-slate-100">{ valOrDash(tol.BrixSpec.Label) } <span class="font-normal text-slate-500 dark:text-slate-400">{ tol.BrixSpec.Hint }</span></div>
+						</div>
+						<div>
+							<div class="text-slate-500 dark:text-slate-400">CO2</div>
+							<div class="font-mono font-bold text-slate-900 dark:text-slate-100">{ valOrDash(tol.CO2Spec.Label) } <span class="font-normal text-slate-500 dark:text-slate-400">{ tol.CO2Spec.Hint }</span></div>
+						</div>
+						<div>
+							<div class="text-slate-500 dark:text-slate-400">Pastörtemp</div>
+							<div class="font-mono font-bold text-slate-900 dark:text-slate-100">{ valOrDash(tol.PasteurSpec.Label) } <span class="font-normal text-slate-500 dark:text-slate-400">{ tol.PasteurSpec.Hint }</span></div>
+						</div>
+						if tol.PHSpec.Label != "" || m.Bom.QualitySpecs.PHMin != nil || m.Bom.QualitySpecs.PHMax != nil {
+							<div>
+								<div class="text-slate-500 dark:text-slate-400">pH</div>
+								<div class="font-mono font-bold text-slate-900 dark:text-slate-100">{ valOrDash(tol.PHSpec.Label) } <span class="font-normal text-slate-500 dark:text-slate-400">{ tol.PHSpec.Hint }</span></div>
+							</div>
+						}
+						if tol.FillHeightSpec.Label != "" {
+							<div>
+								<div class="text-slate-500 dark:text-slate-400">Fyllhöjd</div>
+								<div class="font-mono font-bold text-slate-900 dark:text-slate-100">{ tol.FillHeightSpec.Label } <span class="font-normal text-slate-500 dark:text-slate-400">{ tol.FillHeightSpec.Hint }</span></div>
+							</div>
+						}
+					</div>
+					if len(m.Bom.LineSettings) > 0 {
+						<div class="pt-2 border-t border-slate-200 dark:border-slate-700 grid grid-cols-2 gap-3 text-xs">
+							<div>
+								<div class="text-slate-500 dark:text-slate-400">Linje B01 / L1</div>
+								<div class="font-mono font-semibold text-slate-900 dark:text-slate-100">
+									CO2: { lineSettingStr(m.Bom.LineSettings, "co2_setting_l1") } · Mixer: { lineSettingStr(m.Bom.LineSettings, "mixer_setting_l1") }
+								</div>
+							</div>
+							<div>
+								<div class="text-slate-500 dark:text-slate-400">Linje B02 / L2</div>
+								<div class="font-mono font-semibold text-slate-900 dark:text-slate-100">
+									CO2: { lineSettingStr(m.Bom.LineSettings, "co2_setting_l2") } · Mixer: { lineSettingStr(m.Bom.LineSettings, "mixer_setting_l2") } · Vatten: { lineSettingStr(m.Bom.LineSettings, "mixer_water_setting_l2") }
+								</div>
+							</div>
+						</div>
+					}
+				</div>
+				if len(m.Bom.RecipeItems) > 0 {
+					<div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3.5 space-y-2">
+						<div class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Receptkomponenter &amp; Extra BOM</div>
+						<div class="divide-y divide-slate-200 dark:divide-slate-700 text-xs">
+							for _, item := range m.Bom.RecipeItems {
+								<div class="py-1.5 flex items-center justify-between gap-2">
+									<div>
+										<span class="font-semibold text-slate-900 dark:text-slate-100">{ item.Name }</span>
+										if item.Code != "" {
+											<span class="ml-1.5 font-mono text-slate-500 dark:text-slate-400">({ item.Code })</span>
+										}
+									</div>
+									<div class="font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">{ item.Quantity } { item.Unit }</div>
+								</div>
+							}
+						</div>
+					</div>
+				}
+				if m.Bom.Notes != "" {
+					<div class="rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-950 dark:text-amber-200">
+						<strong>Anteckningar:</strong> { m.Bom.Notes }
+					</div>
+				}
+				<div class="flex items-center justify-between gap-2">
+					if m.Bom.BancoArt != "" {
+						<a href={ templ.SafeURL("/articles/" + m.Bom.BancoArt) } class="text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline">
+							Öppna fullständigt artikelblad →
+						</a>
+					} else {
+						<span></span>
+					}
+					<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="rounded-lg bg-slate-900 dark:bg-slate-100 px-4 py-2 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
+						Stäng
+					</button>
+				</div>
+			</div>
+		</div>
+	</div>
+}
+
+func orderRowClass(nextUp bool) string {
+	if nextUp {
+		return "rounded-xl border-2 border-sky-400/90 dark:border-sky-600/80 bg-sky-50/45 dark:bg-sky-950/30 p-3.5 space-y-2"
+	}
+	return "rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-2"
+}
+
+func activeBatchArt(b *BatchDetail) string {
+	if b == nil {
+		return ""
+	}
+	return b.BancoArt
+}
+
+func intOrDash(n int) string {
+	if n <= 0 {
+		return "–"
+	}
+	return strconv.Itoa(n)
+}
+
+func selectedLineLabel(lines []LineBadge, selected string) string {
+	for _, lb := range lines {
+		if lb.Line == selected {
+			return lb.Label
+		}
+	}
+	return ""
+}
+
+func splitFinishedBatches(all []FinishedBatchItem, visibleLimit int) ([]FinishedBatchItem, []FinishedBatchItem) {
+	if visibleLimit <= 0 {
+		visibleLimit = 3
+	}
+	if len(all) <= visibleLimit {
+		return nil, all
+	}
+	cut := len(all) - visibleLimit
+	return all[:cut], all[cut:]
+}
+
+func upcomingPlannedOrders(queued []OrderRow, active *BatchDetail) []OrderRow {
+	var out []OrderRow
+	for _, o := range queued {
+		if active != nil && active.OrderID > 0 && o.ID == active.OrderID {
+			continue
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+templ FinishedBatchCard(fb FinishedBatchItem, todayDate string) {
+	<div class="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 px-3.5 py-2.5 opacity-75 hover:opacity-100 transition-opacity">
+		<div class="min-w-0 flex-1">
+			<div class="text-sm font-semibold text-slate-700 dark:text-slate-300 truncate">
+				<span class="font-mono">{ fb.BatchNumber }</span>
+				<span class="text-slate-400 dark:text-slate-500 mx-1">–</span>
+				<span>{ fb.BancoArt } { fb.ArticleName }</span>
+			</div>
+			<div class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500 dark:text-slate-400 font-mono">
+				if fb.BatchDate != "" && fb.BatchDate != todayDate {
+					<span>{ fb.BatchDate }</span>
+					<span class="text-slate-300 dark:text-slate-600">·</span>
+				}
+				<span>
+					{ valOrDash(fb.StartTime) }
+					if fb.StopTime != "" {
+						<span>–{ fb.StopTime }</span>
+					}
+				</span>
+				if fb.ProducedUnits != "" {
+					<span class="text-slate-300 dark:text-slate-600">·</span>
+					<span>{ formatIntSV(parseIntSafe(fb.ProducedUnits)) } st</span>
+				}
+			</div>
+		</div>
+		<div class="flex items-center gap-1.5 shrink-0">
+			<button
+				type="button"
+				hx-get={ fmt.Sprintf("/batches/%d/bom", fb.ID) }
+				hx-target="#modal-root"
+				hx-swap="innerHTML"
+				title="Visa fryst BOM & Recept"
+				aria-label="Visa fryst BOM och Recept"
+				class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-700"
+			>
+				<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+					<circle cx="12" cy="12" r="10"></circle>
+					<path d="M12 16v-4M12 8h.01"></path>
+				</svg>
+			</button>
+			<a
+				href={ templ.SafeURL(fmt.Sprintf("/batches/%d?view=a4", fb.ID)) }
+				class="inline-flex items-center gap-1 rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
+				title="Öppna KVA-03-01"
+			>
+				<svg class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+					<polyline points="20 6 9 17 4 12"></polyline>
+				</svg>
+				Utförd
+			</a>
+		</div>
+	</div>
+}
+
+// Unified Batchsekvens panel (Finished above -> Active in middle -> Planned below, SSE Live-Synced with /planning)
+templ BatchSequencePanel(data WorkspaceData) {
+	{{ lineLabel := selectedLineLabel(data.Lines, data.SelectedLine) }}
+	{{ olderFinished, recentFinished := splitFinishedBatches(data.FinishedBatches, 3) }}
+	{{ hiddenFinishedCount := data.TotalFinishedBatches - len(recentFinished) }}
+	{{ upcoming := upcomingPlannedOrders(data.QueuedOrders, data.ActiveBatch) }}
+	<section
+		class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden"
+		x-data="{ showOlderFinished: false }"
+	>
+		<div class="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+			<div class="flex items-center gap-2 flex-wrap">
+				<h2 class="text-base font-bold text-slate-900 dark:text-slate-100">
+					{ data.SelectedLine }
+					if lineLabel != "" {
+						<span class="font-semibold text-slate-600 dark:text-slate-300"> ({ lineLabel })</span>
+					}
+					<span class="text-slate-400 dark:text-slate-500 mx-1">·</span>
+					Batchsekvens
+					<span class="text-slate-400 dark:text-slate-500 mx-1">·</span>
+					<span class="font-mono">V.{ strconv.Itoa(data.CurrentWeek) }</span>
+				</h2>
+			</div>
+			<div class="flex items-center gap-2">
+				<button
+					type="button"
+					hx-get={ fmt.Sprintf("/batches/queue?line=%s", data.SelectedLine) }
+					hx-target="#batch-sequence-panel"
+					hx-swap="innerHTML"
+					class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+				>
+					<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+						<polyline points="23 4 23 10 17 10"></polyline>
+						<polyline points="1 20 1 14 7 14"></polyline>
+						<path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+					</svg>
+					Uppdatera
+				</button>
+				<a
+					href={ templ.SafeURL(fmt.Sprintf("/planning?line=%s", data.SelectedLine)) }
+					class="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-sky-700 dark:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-700"
+				>
+					Planering →
+				</a>
+			</div>
+		</div>
+		<div class="p-4 space-y-3">
+			<!-- 1. Finished Batches Above -->
+			if len(recentFinished) > 0 {
+				<div class="space-y-2">
+					if hiddenFinishedCount > 0 {
+						<div class="flex items-center justify-between gap-2 px-1">
+							if len(olderFinished) > 0 {
+								<button
+									type="button"
+									@click="showOlderFinished = !showOlderFinished"
+									class="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:underline"
+								>
+									<span x-show="!showOlderFinished">Se mer historik... ({ strconv.Itoa(hiddenFinishedCount) } äldre)</span>
+									<span x-show="showOlderFinished" x-cloak>Dölj äldre historik</span>
+								</button>
+							} else {
+								<a
+									href={ templ.SafeURL(fmt.Sprintf("/batches?line=%s&tab=history", data.SelectedLine)) }
+									class="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:underline"
+								>
+									Se mer historik... ({ strconv.Itoa(hiddenFinishedCount) } äldre)
+								</a>
+							}
+							if data.TotalFinishedBatches > len(data.FinishedBatches) {
+								<a
+									x-show="showOlderFinished"
+									x-cloak
+									href={ templ.SafeURL(fmt.Sprintf("/batches?line=%s&tab=history", data.SelectedLine)) }
+									class="text-xs font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+								>
+									Alla i historik ({ strconv.Itoa(data.TotalFinishedBatches) }) →
+								</a>
+							}
+						</div>
+					}
+					if len(olderFinished) > 0 {
+						<div x-show="showOlderFinished" x-cloak class="space-y-2">
+							for _, fb := range olderFinished {
+								@FinishedBatchCard(fb, data.TodayDate)
+							}
+						</div>
+					}
+					for _, fb := range recentFinished {
+						@FinishedBatchCard(fb, data.TodayDate)
+					}
+				</div>
+			}
+			<!-- 2. Current Active Batch (middle of sequence) -->
+			if data.ActiveBatch != nil {
+				@ActiveBatchCard(*data.ActiveBatch)
+			} else {
+				<div class="rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/30 px-4 py-3.5 text-center space-y-0.5">
+					<div class="text-sm font-semibold text-slate-800 dark:text-slate-200">Ingen aktiv batch på { data.SelectedLine }</div>
+					<p class="text-xs text-slate-500 dark:text-slate-400">Starta nästa planerade order nedan (strikt turordning).</p>
+				</div>
+			}
+			<!-- 3. Upcoming Planned Orders Below (downward progression; locked while an active batch is running) -->
+			if len(upcoming) == 0 {
+				<div class="text-xs text-slate-500 dark:text-slate-400 text-center py-3 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
+					Inga fler planerade ordrar i kö för { data.SelectedLine } just nu.
+				</div>
+			} else {
+				<div class="space-y-2.5">
+					for idx, o := range upcoming {
+						{{ pct := progressPct(o.Result, o.Amount) }}
+						<div class={ orderRowClass(idx == 0) }>
+							<div class="flex items-start justify-between gap-3">
+								<div class="min-w-0 flex-1 space-y-1">
+									<div class="flex items-center gap-2 flex-wrap">
+										<span class="font-semibold text-sm text-slate-900 dark:text-slate-100">
+											<span class="font-mono">{ o.BancoArt }</span>
+											<span class="text-slate-400 dark:text-slate-500 mx-1">–</span>
+											<span>{ o.Name }</span>
+										</span>
+										if idx == 0 {
+											<span class="rounded-full border border-sky-300 dark:border-sky-700 bg-sky-100/80 dark:bg-sky-900/50 text-sky-800 dark:text-sky-200 px-2.5 py-0.5 text-[11px] font-bold">
+												if o.Status == "Pågående" {
+													Pågående (Nästa)
+												} else {
+													Planerad (Nästa)
+												}
+											</span>
+										} else {
+											<span class="rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-2 py-0.5 text-[11px] font-medium">
+												Planerad #{ strconv.Itoa(idx + 1) }
+											</span>
+										}
+									</div>
+									<div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-600 dark:text-slate-400">
+										<span>
+											Antal: <strong class="font-mono text-slate-800 dark:text-slate-200">{ formatIntSV(o.Result) } / { formatIntSV(o.Amount) }</strong>
+											<span class="font-mono text-slate-500 dark:text-slate-400 ml-1">({ strconv.Itoa(pct) }%)</span>
+										</span>
+										if o.LidType != "" {
+											<span class="text-slate-300 dark:text-slate-600">·</span>
+											<span>Lock: <strong class="text-slate-800 dark:text-slate-200">{ o.LidType }</strong></span>
+										}
+										if o.Week > 0 {
+											<span class="text-slate-300 dark:text-slate-600">·</span>
+											<span class="font-mono">V.{ strconv.Itoa(o.Week) }</span>
+										}
+									</div>
+									if o.Comment != "" {
+										<div class="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 rounded px-2 py-1">{ o.Comment }</div>
+									}
+								</div>
+								<div class="flex items-center gap-2 shrink-0">
+									<button
+										type="button"
+										hx-get={ fmt.Sprintf("/orders/%d/bom", o.ID) }
+										hx-target="#modal-root"
+										hx-swap="innerHTML"
+										title="Visa BOM & Recept"
+										aria-label="Visa BOM och Recept"
+										class="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-700"
+									>
+										<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+											<circle cx="12" cy="12" r="10"></circle>
+											<path d="M12 16v-4M12 8h.01"></path>
+										</svg>
+									</button>
+									if idx == 0 && data.ActiveBatch == nil {
+										<button
+											type="button"
+											@click={ fmt.Sprintf("startModalOrder = { id: %d, bancoArt: %q, name: %q, amount: %d, suggestedCode: %q, suggestedBB: %q, startCount: %d, gtin: %q }", o.ID, o.BancoArt, o.Name, o.Amount, o.SuggestedCode, o.SuggestedBB, o.StartCount, o.GTIN) }
+											title="Starta nästa batch"
+											aria-label="Starta batch"
+											class="inline-flex h-10 items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-800"
+										>
+											<svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+												<path d="M8 5v14l11-7z"></path>
+											</svg>
+											<span class="hidden sm:inline">Starta</span>
+										</button>
+									} else if idx == 0 && data.ActiveBatch != nil {
+										<button
+											type="button"
+											disabled
+											title="Slutför eller överlämna pågående batch innan nästa order kan startas"
+											aria-label="Kan inte starta förrän pågående batch är avslutad"
+											class="inline-flex h-10 w-11 items-center justify-center rounded-lg bg-sky-600/35 dark:bg-sky-800/40 text-white/90 dark:text-sky-300/60 cursor-not-allowed"
+										>
+											<svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+												<path d="M8 5v14l11-7z"></path>
+											</svg>
+										</button>
+									} else {
+										<span class="inline-flex items-center rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+											Väntar i kö
+										</span>
+									}
+								</div>
+							</div>
+							if o.Amount > 0 {
+								<div class="h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
+									<div class="h-full bg-sky-500 dark:bg-sky-400 rounded-full" style={ fmt.Sprintf("width:%d%%", pct) }></div>
+								</div>
+							}
+						</div>
+					}
+				</div>
+			}
+		</div>
+	</section>
+}

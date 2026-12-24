@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="108" fill="#0f172a"/>
+  <rect x="44" y="44" width="424" height="424" rx="76" fill="none" stroke="#1e293b" stroke-width="10"/>
+  <!-- Stylized Beverage Can / Production Tank Silhouette + S Accent -->
+  <rect x="164" y="128" width="184" height="264" rx="34" fill="#1e293b" stroke="#14b8a6" stroke-width="18"/>
+  <rect x="196" y="102" width="120" height="28" rx="10" fill="#14b8a6"/>
+  <path d="M214 218c0-18 16-30 42-30 22 0 38 9 42 24h-26c-3-6-9-10-18-10-10 0-17 5-17 12 0 8 7 12 24 16 28 6 44 17 44 39 0 23-20 38-50 38-28 0-46-12-49-31h27c3 9 11 15 23 15 13 0 21-6 21-15 0-8-6-13-24-17-27-6-43-17-43-41z" fill="#f8fafc"/>
+  <circle cx="356" cy="368" r="22" fill="#14b8a6"/>
+</svg>

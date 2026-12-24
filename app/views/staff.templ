@@ -1,0 +1,1079 @@
+package views
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"substrum/internal/production"
+)
+
+templ StaffPage(data StaffPlannerData) {
+	@Layout("Schema", "staff") {
+		<div class="space-y-5">
+			<!-- Header & Tab Switcher -->
+			<div class="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 shadow-sm">
+				<div>
+					<h1 class="text-lg font-bold text-slate-900 dark:text-slate-100">Schema</h1>
+					<p class="text-xs text-slate-500 dark:text-slate-400">Bemanning per linje och skift · Förifylls automatiskt i Batchlogg</p>
+				</div>
+				<div class="flex items-center gap-3">
+					<span class="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 rounded-full px-2.5 py-0.5">
+						<span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
+						Realtidssynk
+					</span>
+					<div class="inline-flex flex-wrap rounded-lg bg-slate-100 dark:bg-slate-800 p-1 gap-0.5" role="tablist">
+						<a
+							href={ templ.SafeURL(fmt.Sprintf("/staff?tab=schedule&week=%s", data.WeekKey)) }
+							class={ viewToggleClass(data.ActiveTab != "directory" && data.ActiveTab != "builder") }
+						>
+							Veckoschema
+						</a>
+						<a
+							href={ templ.SafeURL(fmt.Sprintf("/staff?tab=builder&week=%s", data.WeekKey)) }
+							class={ viewToggleClass(data.ActiveTab == "builder") }
+						>
+							Skiftlagsbyggare
+						</a>
+						<a
+							href="/staff?tab=directory"
+							class={ viewToggleClass(data.ActiveTab == "directory") }
+						>
+							Personalregister ({ strconv.Itoa(len(data.Staff)) })
+						</a>
+					</div>
+				</div>
+			</div>
+			if data.FlashMessage != "" {
+				<div class="rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 px-4 py-2.5 text-sm font-medium text-emerald-800 dark:text-emerald-300">
+					{ data.FlashMessage }
+				</div>
+			}
+			if data.WarningMsg != "" {
+				<div class="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 px-4 py-2.5 text-sm font-medium text-amber-900 dark:text-amber-200">
+					{ data.WarningMsg }
+				</div>
+			}
+			if data.ActiveTab == "directory" {
+				@StaffDirectoryTab(data)
+			} else if data.ActiveTab == "builder" {
+				@StaffBuilderTab(data)
+			} else {
+				@StaffScheduleTab(data)
+			}
+		</div>
+	}
+}
+
+templ StaffScheduleTab(data StaffPlannerData) {
+	<div class="space-y-4" x-data="{ teamDrawer: false }" hx-ext="sse" sse-connect="/staff/events">
+		<!-- Week Navigation & Quick Actions -->
+		<div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 space-y-3">
+			<div class="flex flex-wrap items-center justify-between gap-3">
+				<div class="flex flex-wrap items-center gap-2">
+					<a
+						href={ templ.SafeURL(fmt.Sprintf("/staff?tab=schedule&week=%s", data.PrevWeekKey)) }
+						class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+					>
+						← Föregående
+					</a>
+					<form method="GET" action="/staff" class="inline-flex">
+						<input type="hidden" name="tab" value="schedule"/>
+						<select
+							name="week"
+							onchange="this.form.submit()"
+							class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100"
+						>
+							for _, opt := range data.WeekOptions {
+								<option value={ opt.Key } selected?={ opt.Key == data.WeekKey }>{ opt.Label }</option>
+							}
+						</select>
+					</form>
+					<a
+						href={ templ.SafeURL(fmt.Sprintf("/staff?tab=schedule&week=%s", data.NextWeekKey)) }
+						class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+					>
+						Nästa →
+					</a>
+				</div>
+				<div class="flex flex-wrap items-center gap-2">
+					<form method="POST" action="/staff/schedule/copy-week" class="inline">
+						<input type="hidden" name="target_week" value={ data.WeekKey }/>
+						<input type="hidden" name="source_week" value={ data.PrevWeekKey }/>
+						<input type="hidden" name="rotate_shifts" value="true"/>
+						<button
+							type="submit"
+							title="Kopierar föregående vecka och växlar skift FM ↔ EM (DAG behålls)"
+							class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+						>
+							<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+								<path d="M17 2l4 4-4 4"></path>
+								<path d="M3 11v-1a4 4 0 0 1 4-4h14"></path>
+								<path d="M7 22l-4-4 4-4"></path>
+								<path d="M21 13v1a4 4 0 0 1-4 4H3"></path>
+							</svg>
+							Kopiera föreg. vecka ({ data.PrevWeekKey } · FM ↔ EM)
+						</button>
+					</form>
+					<button
+						type="button"
+						@click="teamDrawer = !teamDrawer"
+						class="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 px-3 py-1.5 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white"
+					>
+						Hantera skiftlag
+					</button>
+				</div>
+			</div>
+			<!-- Teams Overview Strip -->
+			<div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+				<span class="font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider text-[11px]">Skiftlag:</span>
+				for _, t := range data.Teams {
+					<span class="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1 font-semibold text-slate-800 dark:text-slate-200">
+						<span class="h-2.5 w-2.5 rounded-full shrink-0" style={ fmt.Sprintf("background:%s", t.Color) }></span>
+						<span>{ t.Name }</span>
+						<span class="font-mono text-[11px] text-slate-500 dark:text-slate-400">({ strconv.Itoa(t.MemberCount) })</span>
+					</span>
+				}
+			</div>
+			<!-- Collapsible Team Manager Drawer -->
+			<div x-show="teamDrawer" x-cloak class="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-3">
+				<form method="POST" action="/staff/teams" class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end text-xs">
+					<input type="hidden" name="week" value={ data.WeekKey }/>
+					<div class="sm:col-span-2">
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Lagkod</label>
+						<input name="code" required maxlength="20" placeholder="t.ex. LAG-B" class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 font-mono uppercase"/>
+					</div>
+					<div class="sm:col-span-4">
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Namn</label>
+						<input name="name" required placeholder="t.ex. Skiftlag B" class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5"/>
+					</div>
+					<div class="sm:col-span-2">
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Kategori</label>
+						<select name="category" class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5">
+							<option value="linje">Linjelag</option>
+							<option value="fast">Fasttjänst</option>
+						</select>
+					</div>
+					<div class="sm:col-span-2">
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Färg</label>
+						<input name="color" type="color" value="#2563eb" class="h-8 w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-1"/>
+					</div>
+					<div class="sm:col-span-2">
+						<button type="submit" class="w-full rounded-lg bg-slate-900 dark:bg-slate-100 py-1.5 font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white">
+							Skapa lag
+						</button>
+					</div>
+				</form>
+				if len(data.Teams) > 0 {
+					<div class="flex flex-wrap gap-2 pt-1">
+						for _, t := range data.Teams {
+							<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/staff/teams/%s/delete", t.Code)) } class="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-xs">
+								<input type="hidden" name="week" value={ data.WeekKey }/>
+								<span class="h-2 w-2 rounded-full" style={ fmt.Sprintf("background:%s", t.Color) }></span>
+								<span class="font-medium text-slate-700 dark:text-slate-200">{ t.Name }</span>
+								<button type="submit" class="ml-1 text-slate-400 hover:text-red-700 dark:hover:text-red-400 font-bold" title="Ta bort skiftlag">×</button>
+							</form>
+						}
+					</div>
+				}
+			</div>
+		</div>
+		<!-- Weekly Schedule Grid (SSE Live-Synced) -->
+		<div
+			id="schedule-grid"
+			hx-get={ fmt.Sprintf("/staff/schedule/grid?week=%s", data.WeekKey) }
+			hx-trigger="sse:schedule-updated"
+			hx-swap="innerHTML"
+		>
+			@StaffScheduleGrid(data)
+		</div>
+	</div>
+}
+
+templ StaffScheduleGrid(data StaffPlannerData) {
+	<div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-x-auto">
+		<table class="min-w-[960px] w-full border-collapse text-xs">
+			<thead>
+				<tr class="bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200">
+					<th class="border-b border-r border-slate-200 dark:border-slate-800 px-3 py-2.5 text-left w-52">Linje / Skift</th>
+					for _, d := range data.Days {
+						<th class="border-b border-r border-slate-200 dark:border-slate-800 px-2 py-2.5 text-center font-semibold">
+							{ d.ShortLabel }
+						</th>
+					}
+				</tr>
+			</thead>
+			<tbody class="divide-y divide-slate-200 dark:divide-slate-800">
+				for _, line := range production.ValidLines {
+					for shiftIdx, shift := range production.ValidShifts {
+						<tr class={ scheduleRowClass(shiftIdx == len(production.ValidShifts)-1) }>
+							<td class="border-r border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-3 py-2 align-top">
+								<div class="flex items-center justify-between gap-1">
+									<div>
+										<span class="inline-block rounded bg-slate-900 dark:bg-slate-700 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white">{ line }</span>
+										<span class="ml-1 font-bold text-slate-900 dark:text-slate-100">{ shift }</span>
+									</div>
+									<span class="text-[10px] font-mono text-slate-500 dark:text-slate-400">{ production.ShiftTimeRange(shift) }</span>
+								</div>
+								<!-- Quick fill Mon–Fri with a team -->
+								if len(data.Teams) > 0 {
+									<form
+										method="POST"
+										action="/staff/schedule/fill-week"
+										class="mt-2 flex items-center gap-1"
+									>
+										<input type="hidden" name="week" value={ data.WeekKey }/>
+										<input type="hidden" name="line" value={ line }/>
+										<input type="hidden" name="shift_type" value={ shift }/>
+										<select name="team_code" class="min-w-0 flex-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-1.5 py-1 text-[11px]">
+											for _, t := range data.Teams {
+												if t.Category == "linje" {
+													<option value={ t.Code }>{ t.Name }</option>
+												}
+											}
+										</select>
+										<button type="submit" class="rounded bg-slate-200 dark:bg-slate-700 px-1.5 py-1 text-[10px] font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-300 dark:hover:bg-slate-600 whitespace-nowrap" title="Fyll Mån–Fre">
+											Mån–Fre
+										</button>
+									</form>
+								}
+							</td>
+							for _, d := range data.Days {
+								{{ cellKey := fmt.Sprintf("%s_%s_%s", d.ISO, line, shift) }}
+								{{ cell, hasCell := data.Cells[cellKey] }}
+								<td class="border-r border-slate-200 dark:border-slate-800 p-1.5 align-top w-32">
+									<button
+										type="button"
+										hx-get={ fmt.Sprintf("/staff/schedule/cell?week=%s&date=%s&line=%s&shift=%s", data.WeekKey, d.ISO, line, shift) }
+										hx-target="#modal-root"
+										hx-swap="innerHTML"
+										class="w-full text-left"
+									>
+										if hasCell && (len(cell.Members) > 0 || cell.TeamCode != "") {
+											<div
+												class="rounded-lg p-2 text-white shadow-sm hover:opacity-95 transition min-h-[64px] space-y-1"
+												style={ fmt.Sprintf("background:%s", cellBgColor(cell.TeamColor)) }
+											>
+												<div class="flex items-center justify-between gap-1">
+													<span class="font-bold text-[11px] truncate">{ valOrDash(cell.TeamName) }</span>
+													<span class="rounded bg-black/20 px-1 text-[10px] font-mono">{ strconv.Itoa(len(cell.Members)) }</span>
+												</div>
+												<div class="space-y-0.5">
+													for _, m := range cell.Members {
+														if production.IsShiftLeaderRole(m.StationRole) {
+															<div class="flex items-center gap-1 rounded bg-amber-300/95 text-slate-950 px-1 py-0.5 text-[10px] font-bold leading-tight truncate" title="Op1 (Skiftledare)">
+																<svg class="w-2.5 h-2.5 shrink-0 text-amber-900" viewBox="0 0 24 24" fill="currentColor">
+																	<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+																</svg>
+																<span class="font-mono shrink-0">Op1</span>
+																<span class="truncate">{ m.Name }</span>
+															</div>
+														} else {
+															<div class="flex items-center gap-1 text-[10px] leading-tight truncate">
+																if m.StationRole != "" {
+																	<span class="rounded bg-black/25 px-1 font-mono font-bold shrink-0">{ production.StationRoleShortOp(m.StationRole) }</span>
+																}
+																<span class="truncate">{ m.Name }</span>
+															</div>
+														}
+													}
+												</div>
+											</div>
+										} else {
+											<div class="min-h-[64px] rounded-lg border border-dashed border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800/50 flex items-center justify-center text-slate-300 dark:text-slate-600 hover:text-slate-600 dark:hover:text-slate-300 transition">
+												<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+													<path d="M12 5v14M5 12h14"></path>
+												</svg>
+											</div>
+										}
+									</button>
+								</td>
+							}
+						</tr>
+					}
+				}
+			</tbody>
+		</table>
+	</div>
+}
+
+func scheduleRowClass(lastForLine bool) string {
+	if lastForLine {
+		return "border-b-2 border-slate-300 dark:border-slate-700"
+	}
+	return ""
+}
+
+func cellBgColor(c string) string {
+	if c == "" {
+		return "#334155"
+	}
+	return c
+}
+
+// HTMX Modal for Building/Editing a Day/Line/Shift Crew (Slot-based, No DnD)
+templ ScheduleCellModal(m ScheduleCellModalData) {
+	<div
+		class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4"
+		onclick="if(event.target === this) this.remove()"
+	>
+		<div class="w-full max-w-2xl rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden max-h-[92vh] overflow-y-auto">
+			<div class="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70">
+				<div>
+					<div class="flex items-center gap-2 flex-wrap">
+						<span class="rounded bg-slate-900 dark:bg-slate-700 px-2 py-0.5 font-mono text-xs font-bold text-white">{ m.Line }</span>
+						<span class="font-bold text-slate-900 dark:text-slate-100">{ m.ShiftType }</span>
+						<span class="text-xs font-mono text-slate-500 dark:text-slate-400">{ m.Date }</span>
+						<span class="text-xs text-slate-500 dark:text-slate-400">({ production.ShiftTimeRange(m.ShiftType) })</span>
+					</div>
+					<p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Skiftlagsbyggare · Välj operatör per position. <strong>Op1 är alltid Skiftledare.</strong></p>
+				</div>
+				<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-bold text-xl px-2">×</button>
+			</div>
+			<div class="p-5 space-y-4 text-sm">
+				@CrewBuilderSlots(m)
+				<div class="flex justify-end pt-1">
+					<button
+						type="button"
+						onclick="document.getElementById('modal-root').innerHTML = ''"
+						class="rounded-lg bg-slate-900 dark:bg-slate-100 px-4 py-1.5 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white"
+					>
+						Klar
+					</button>
+				</div>
+			</div>
+		</div>
+	</div>
+}
+
+// Reusable Slot-by-Slot Shift Crew Builder (used in both Modal and Skiftlagsbyggare Tab)
+templ CrewBuilderSlots(m ScheduleCellModalData) {
+	<div class="space-y-4">
+		if m.WarningMsg != "" {
+			<div class="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 px-3.5 py-2.5 text-xs font-semibold text-red-800 dark:text-red-300 flex items-start gap-2">
+				<svg class="w-4 h-4 shrink-0 text-red-600 dark:text-red-400 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+					<circle cx="12" cy="12" r="10"></circle>
+					<line x1="12" y1="8" x2="12" y2="12"></line>
+					<line x1="12" y1="16" x2="12.01" y2="16"></line>
+				</svg>
+				<span>{ m.WarningMsg }</span>
+			</div>
+		}
+		if m.SuccessMsg != "" {
+			<div class="rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 px-3.5 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+				{ m.SuccessMsg }
+			</div>
+		}
+
+		<!-- Quick Assign Whole Team + Clear Shift -->
+		<div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3 flex flex-wrap items-end justify-between gap-2 text-xs">
+			if len(m.Teams) > 0 {
+				<form
+					hx-post="/staff/schedule/assign-team"
+					hx-target={ m.InlineTarget }
+					hx-swap="innerHTML"
+					class="flex flex-wrap items-end gap-2 flex-1 min-w-[220px]"
+				>
+					<input type="hidden" name="week" value={ m.WeekKey }/>
+					<input type="hidden" name="date" value={ m.Date }/>
+					<input type="hidden" name="line" value={ m.Line }/>
+					<input type="hidden" name="shift_type" value={ m.ShiftType }/>
+					<input type="hidden" name="target" value={ m.InlineTarget }/>
+					<div class="flex-1 min-w-[160px]">
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Snabbfyll från skiftlag</label>
+						<select name="team_code" required class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5">
+							for _, t := range m.Teams {
+								<option value={ t.Code } selected?={ t.Code == m.Cell.TeamCode }>{ t.Name } ({ strconv.Itoa(t.MemberCount) } pers)</option>
+							}
+						</select>
+					</div>
+					<button type="submit" class="rounded-lg bg-slate-900 dark:bg-slate-100 px-3.5 py-1.5 font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white">
+						Fyll med lag
+					</button>
+				</form>
+			}
+			if m.Cell.ScheduleID > 0 {
+				<form hx-post="/staff/schedule/clear" hx-target={ m.InlineTarget } hx-swap="innerHTML" class="inline">
+					<input type="hidden" name="week" value={ m.WeekKey }/>
+					<input type="hidden" name="date" value={ m.Date }/>
+					<input type="hidden" name="line" value={ m.Line }/>
+					<input type="hidden" name="shift_type" value={ m.ShiftType }/>
+					<input type="hidden" name="target" value={ m.InlineTarget }/>
+					<input type="hidden" name="schedule_id" value={ strconv.FormatInt(m.Cell.ScheduleID, 10) }/>
+					<button type="submit" class="rounded-lg border border-red-200 dark:border-red-800/70 bg-white dark:bg-slate-900 px-3 py-1.5 font-semibold text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50">
+						Rensa hela passet
+					</button>
+				</form>
+			}
+		</div>
+
+		<!-- Explicit OP Position Slots (Op1 Skiftledare highlighted first) -->
+		<div class="space-y-2">
+			<div class="flex items-center justify-between">
+				<h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+					Positioner ({ strconv.Itoa(len(m.Cell.Members)) } tilldelade)
+				</h3>
+				<span class="text-[11px] text-slate-500 dark:text-slate-400">Välj i listan för direkt sparning eller byte</span>
+			</div>
+			<div class="space-y-2">
+				for _, slot := range m.Slots {
+					<div class={ opSlotCardClass(slot.Position.IsShiftLeader, slot.Member != nil) }>
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<div class="flex items-center gap-2 min-w-[175px]">
+								if slot.Position.IsShiftLeader {
+									<span class="inline-flex items-center gap-1 rounded-md bg-amber-500 px-2 py-1 font-mono text-xs font-extrabold text-white shadow-sm">
+										<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
+											<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+										</svg>
+										Op1
+									</span>
+									<div>
+										<div class="text-xs font-extrabold text-amber-950 dark:text-amber-200">Op1 (Skiftledare)</div>
+										<div class="text-[11px] text-amber-800 dark:text-amber-300/90">{ slot.Position.RoleTitle }</div>
+									</div>
+								} else {
+									<span class="inline-flex items-center justify-center rounded-md bg-slate-800 dark:bg-slate-700 px-2 py-1 font-mono text-xs font-bold text-white min-w-[44px]">
+										{ slot.Position.OpLabel }
+									</span>
+									<div>
+										<div class="text-xs font-bold text-slate-900 dark:text-slate-100">{ slot.Position.DisplayLabel }</div>
+										<div class="text-[11px] text-slate-500 dark:text-slate-400">{ slot.Position.RoleTitle }</div>
+									</div>
+								}
+							</div>
+
+							<div class="flex items-center gap-1.5 flex-1 min-w-[220px]">
+								<form
+									hx-post="/staff/schedule/slot"
+									hx-trigger="change"
+									hx-target={ m.InlineTarget }
+									hx-swap="innerHTML"
+									class="flex-1"
+								>
+									<input type="hidden" name="week" value={ m.WeekKey }/>
+									<input type="hidden" name="date" value={ m.Date }/>
+									<input type="hidden" name="line" value={ m.Line }/>
+									<input type="hidden" name="shift_type" value={ m.ShiftType }/>
+									<input type="hidden" name="station_role" value={ slot.Position.Code }/>
+									<input type="hidden" name="target" value={ m.InlineTarget }/>
+									<select
+										name="staff_id"
+										aria-label={ slot.Position.DisplayLabel }
+										class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:border-slate-500 focus:outline-none"
+									>
+										<option value="">– Ledig plats –</option>
+										for _, opt := range m.Available {
+											{{ isCurrent := slot.Member != nil && slot.Member.StaffID == opt.Member.ID }}
+											if opt.Conflict != "" && !isCurrent {
+												<option value={ strconv.FormatInt(opt.Member.ID, 10) } disabled>
+													{ opt.Member.Name } (Bokad: { opt.Conflict })
+												</option>
+											} else if isCurrent {
+												<option value={ strconv.FormatInt(opt.Member.ID, 10) } selected>
+													{ opt.Member.Name }
+													if opt.Member.ShiftTeam != "" {
+														({ opt.Member.ShiftTeam })
+													}
+												</option>
+											} else {
+												<option value={ strconv.FormatInt(opt.Member.ID, 10) }>
+													{ opt.Member.Name }
+													if opt.SameShiftOp != "" {
+														(Byt från { opt.SameShiftOp })
+													} else if opt.Member.ShiftTeam != "" {
+														({ opt.Member.ShiftTeam })
+													}
+												</option>
+											}
+										}
+									</select>
+								</form>
+
+								if slot.Member != nil {
+									<form
+										hx-post="/staff/schedule/slot"
+										hx-target={ m.InlineTarget }
+										hx-swap="innerHTML"
+										class="inline"
+									>
+										<input type="hidden" name="week" value={ m.WeekKey }/>
+										<input type="hidden" name="date" value={ m.Date }/>
+										<input type="hidden" name="line" value={ m.Line }/>
+										<input type="hidden" name="shift_type" value={ m.ShiftType }/>
+										<input type="hidden" name="station_role" value={ slot.Position.Code }/>
+										<input type="hidden" name="staff_id" value=""/>
+										<input type="hidden" name="target" value={ m.InlineTarget }/>
+										<button
+											type="submit"
+											title="Rensa denna position"
+											class="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-xs font-semibold text-slate-500 dark:text-slate-300 hover:border-red-200 dark:hover:border-red-800 hover:bg-red-50 dark:hover:bg-red-950/50 hover:text-red-700 dark:hover:text-red-400"
+										>
+											Rensa
+										</button>
+									</form>
+								}
+							</div>
+						</div>
+					</div>
+				}
+			</div>
+		</div>
+
+		<!-- Unassigned members already in this shift (without OP role yet) -->
+		if len(m.Unassigned) > 0 {
+			<div class="rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50/60 dark:bg-amber-950/40 p-3 space-y-2 text-xs">
+				<div class="font-bold text-amber-900 dark:text-amber-200">I detta pass utan OP-position ({ strconv.Itoa(len(m.Unassigned)) })</div>
+				<div class="divide-y divide-amber-200/70 dark:divide-amber-800/50">
+					for _, mem := range m.Unassigned {
+						<div class="py-1.5 flex flex-wrap items-center justify-between gap-2">
+							<span class="font-semibold text-slate-900 dark:text-slate-100">{ mem.Name } <span class="font-mono text-slate-500 dark:text-slate-400">#{ mem.PersonalID }</span></span>
+							<div class="flex items-center gap-1.5">
+								<select
+									name="station_role"
+									hx-post={ fmt.Sprintf("/staff/schedule/member/%d/role?week=%s&date=%s&line=%s&shift=%s&target=%s", mem.ID, m.WeekKey, m.Date, m.Line, m.ShiftType, urlQueryEscape(m.InlineTarget)) }
+									hx-trigger="change"
+									hx-target={ m.InlineTarget }
+									hx-swap="innerHTML"
+									class="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1 text-xs font-semibold"
+								>
+									<option value="" selected>Tilldela OP...</option>
+									for _, pos := range production.PositionsForLine(m.Line) {
+										<option value={ pos.Code }>{ pos.DisplayLabel }</option>
+									}
+								</select>
+								<button
+									type="button"
+									hx-post={ fmt.Sprintf("/staff/schedule/member/%d/remove?week=%s&date=%s&line=%s&shift=%s&target=%s", mem.ID, m.WeekKey, m.Date, m.Line, m.ShiftType, urlQueryEscape(m.InlineTarget)) }
+									hx-target={ m.InlineTarget }
+									hx-swap="innerHTML"
+									class="rounded border border-red-200 dark:border-red-800/70 bg-white dark:bg-slate-900 px-2 py-1 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 font-semibold"
+								>
+									Ta bort
+								</button>
+							</div>
+						</div>
+					}
+				</div>
+			</div>
+		}
+	</div>
+}
+
+// Tab 2: Dedicated Skiftlagsbyggare (No Drag-and-Drop)
+templ StaffBuilderTab(data StaffPlannerData) {
+	<div class="space-y-6" hx-ext="sse" sse-connect="/staff/events">
+		if data.Builder != nil {
+			<!-- Selector Bar for Live Shift Crew Builder -->
+			<div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 space-y-4">
+				<div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+					<div>
+						<h2 class="text-base font-bold text-slate-900 dark:text-slate-100">Bygg skiftbemanning (Dag &amp; Linje)</h2>
+						<p class="text-xs text-slate-500 dark:text-slate-400">Välj datum, linje och skift nedan — tilldela operatörer per position utan drag-and-drop. Dubbelbokningar stoppas direkt av databasen.</p>
+					</div>
+					<form
+						hx-get="/staff/builder/panel"
+						hx-target="#crew-builder-panel"
+						hx-swap="innerHTML"
+						hx-trigger="change"
+						class="flex flex-wrap items-center gap-2 text-xs"
+					>
+						<input type="hidden" name="week" value={ data.WeekKey }/>
+						<select name="date" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-2 font-semibold text-slate-900 dark:text-slate-100">
+							for _, d := range data.Days {
+								<option value={ d.ISO } selected?={ d.ISO == data.Builder.Date }>{ d.ShortLabel } ({ d.ISO })</option>
+							}
+						</select>
+						<select name="line" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-2 font-mono font-bold text-slate-900 dark:text-slate-100">
+							for _, ln := range production.ValidLines {
+								<option value={ ln } selected?={ ln == data.Builder.Line }>{ ln }</option>
+							}
+						</select>
+						<select name="shift" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-2 font-bold text-slate-900 dark:text-slate-100">
+							for _, sh := range production.ValidShifts {
+								<option value={ sh } selected?={ sh == data.Builder.ShiftType }>{ sh } ({ production.ShiftTimeRange(sh) })</option>
+							}
+						</select>
+					</form>
+				</div>
+
+				<div
+					id="crew-builder-panel"
+					hx-get={ fmt.Sprintf("/staff/builder/panel?week=%s&date=%s&line=%s&shift=%s", data.WeekKey, data.Builder.Date, data.Builder.Line, data.Builder.ShiftType) }
+					hx-trigger="sse:schedule-updated"
+					hx-swap="innerHTML"
+				>
+					@CrewBuilderPanel(*data.Builder)
+				</div>
+			</div>
+		}
+
+		<!-- Reusable Skiftlag Templates Builder (No DnD) -->
+		<div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 space-y-4">
+			<div>
+				<h2 class="text-base font-bold text-slate-900 dark:text-slate-100">Fasta Skiftlag (Mallar)</h2>
+				<p class="text-xs text-slate-500 dark:text-slate-400">Bygg fasta lag med förvald <strong>Op1 (Skiftledare)</strong>, Op2, Op3, Blandare och Truck som kan fyllas på Mån–Fre med ett klick i Veckoschemat.</p>
+			</div>
+			<div id="team-builders-section">
+				@TeamBuildersSection(data.TeamBuilders, data.Unassigned, data.Staff)
+			</div>
+		</div>
+	</div>
+}
+
+// Inline Shift Crew Builder Panel (Left: OP Slots, Right: Live Availability Pool)
+templ CrewBuilderPanel(m ScheduleCellModalData) {
+	<div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+		<div class="lg:col-span-7 space-y-3">
+			<div class="flex flex-wrap items-center gap-2 text-xs">
+				<span class="rounded bg-slate-900 dark:bg-slate-700 px-2 py-0.5 font-mono font-bold text-white">{ m.Line }</span>
+				<span class="font-bold text-slate-900 dark:text-slate-100">{ m.ShiftType }</span>
+				<span class="font-mono text-slate-600 dark:text-slate-400">{ m.Date }</span>
+				<span class="text-slate-400 dark:text-slate-500">·</span>
+				<span class="text-slate-600 dark:text-slate-400">{ production.ShiftTimeRange(m.ShiftType) }</span>
+			</div>
+			@CrewBuilderSlots(m)
+		</div>
+
+		<!-- Live Availability & Conflict Pool (Click-to-Assign without DnD) -->
+		<div class="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3.5 space-y-2.5" x-data="{ poolSearch: '' }">
+			<div class="flex items-center justify-between gap-2">
+				<h3 class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Personalstatus ({ m.Date })</h3>
+				<span class="text-[11px] text-slate-500 dark:text-slate-400">{ strconv.Itoa(len(m.Available)) } aktiva</span>
+			</div>
+			<input
+				type="search"
+				x-model="poolSearch"
+				placeholder="Filtrera personal..."
+				class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-2.5 py-1.5 text-xs"
+			/>
+			<div class="max-h-[420px] overflow-y-auto divide-y divide-slate-200/80 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+				for _, opt := range m.Available {
+					<div
+						class="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+						x-show={ fmt.Sprintf("poolSearch === '' || %q.includes(poolSearch.toLowerCase())", strings.ToLower(opt.Member.Name+" "+opt.Member.ShiftTeam)) }
+					>
+						<div class="min-w-0">
+							<div class="font-semibold text-slate-900 dark:text-slate-100 truncate">{ opt.Member.Name }</div>
+							<div class="text-[11px] text-slate-500 dark:text-slate-400">
+								if opt.Member.ShiftTeam != "" {
+									<span class="font-mono">{ opt.Member.ShiftTeam }</span>
+								}
+								if opt.Member.DefaultStationRole != "" {
+									<span class="ml-1">· Std: { production.StationRoleShortOp(opt.Member.DefaultStationRole) }</span>
+								}
+							</div>
+						</div>
+						<div class="shrink-0">
+							if opt.Conflict != "" {
+								<span class="inline-flex items-center rounded-full bg-red-100 dark:bg-red-900/50 px-2 py-0.5 text-[11px] font-semibold text-red-800 dark:text-red-300">
+									Bokad: { opt.Conflict }
+								</span>
+							} else if opt.SameShiftOp != "" {
+								<span class="inline-flex items-center rounded-full bg-emerald-100 dark:bg-emerald-900/50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+									Aktiv: { opt.SameShiftOp }
+								</span>
+							} else {
+								<form
+									hx-post="/staff/schedule/slot"
+									hx-target="#crew-builder-panel"
+									hx-swap="innerHTML"
+									class="inline-flex items-center gap-1"
+								>
+									<input type="hidden" name="week" value={ m.WeekKey }/>
+									<input type="hidden" name="date" value={ m.Date }/>
+									<input type="hidden" name="line" value={ m.Line }/>
+									<input type="hidden" name="shift_type" value={ m.ShiftType }/>
+									<input type="hidden" name="staff_id" value={ strconv.FormatInt(opt.Member.ID, 10) }/>
+									<input type="hidden" name="target" value="#crew-builder-panel"/>
+									<select
+										name="station_role"
+										onchange="if(this.value) htmx.trigger(this.form, 'submit')"
+										class="rounded border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-1 text-[11px] font-semibold text-emerald-900 dark:text-emerald-200"
+									>
+										<option value="">+ Tilldela...</option>
+										for _, pos := range production.PositionsForLine(m.Line) {
+											<option value={ pos.Code }>{ pos.DisplayLabel }</option>
+										}
+									</select>
+								</form>
+							}
+						</div>
+					</div>
+				}
+			</div>
+		</div>
+	</div>
+}
+
+// Reusable Team Template Cards (No DnD)
+templ TeamBuildersSection(cards []TeamBuilderCard, unassigned []StaffMemberRow, allStaff []StaffMemberRow) {
+	<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+		for _, tc := range cards {
+			<div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 overflow-hidden">
+				<div class="px-3.5 py-2.5 text-white flex items-center justify-between" style={ fmt.Sprintf("background:%s", cellBgColor(tc.Team.Color)) }>
+					<div class="font-bold text-sm">{ tc.Team.Name }</div>
+					<span class="rounded bg-black/20 px-2 py-0.5 font-mono text-[11px]">{ strconv.Itoa(tc.Team.MemberCount) } pers</span>
+				</div>
+				<div class="p-3 space-y-2 text-xs">
+					for _, slot := range tc.Slots {
+						<div class={ teamSlotRowClass(slot.Position.IsShiftLeader) }>
+							<div class="flex items-center justify-between gap-2 mb-1">
+								<span class={ teamSlotLabelClass(slot.Position.IsShiftLeader) }>
+									{ slot.Position.DisplayLabel }
+								</span>
+							</div>
+							<form
+								hx-post={ fmt.Sprintf("/staff/teams/%s/slot", tc.Team.Code) }
+								hx-trigger="change"
+								hx-target="#team-builders-section"
+								hx-swap="innerHTML"
+							>
+								<input type="hidden" name="station_role" value={ slot.Position.Code }/>
+								<select name="staff_id" class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+									<option value="">– Ej tilldelad –</option>
+									for _, s := range allStaff {
+										if s.Active {
+											{{ sel := slot.Member != nil && slot.Member.ID == s.ID }}
+											<option value={ strconv.FormatInt(s.ID, 10) } selected?={ sel }>
+												{ s.Name }
+												if s.ShiftTeam != "" && s.ShiftTeam != tc.Team.Code {
+													({ s.ShiftTeam })
+												}
+											</option>
+										}
+									}
+								</select>
+							</form>
+						</div>
+					}
+				</div>
+			</div>
+		}
+	</div>
+}
+
+func opSlotCardClass(isLeader, filled bool) string {
+	if isLeader {
+		return "rounded-xl border-2 border-amber-400 dark:border-amber-600 bg-amber-50/80 dark:bg-amber-950/35 px-3.5 py-2.5 shadow-sm"
+	}
+	if filled {
+		return "rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-2"
+	}
+	return "rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/40 px-3.5 py-2"
+}
+
+func teamSlotRowClass(isLeader bool) string {
+	if isLeader {
+		return "rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/35 p-2"
+	}
+	return "rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2"
+}
+
+func teamSlotLabelClass(isLeader bool) string {
+	if isLeader {
+		return "font-extrabold text-amber-950 dark:text-amber-200"
+	}
+	return "font-semibold text-slate-700 dark:text-slate-300"
+}
+
+func urlQueryEscape(s string) string {
+	return strings.ReplaceAll(s, "#", "%23")
+}
+
+// Tab 2: Personalregister (Staff Directory CRUD)
+templ StaffDirectoryTab(data StaffPlannerData) {
+	<div class="space-y-4" x-data="{ addOpen: false }">
+		<!-- Search, Filter & Add Button -->
+		<div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 space-y-3">
+			<div class="flex flex-wrap items-center justify-between gap-3">
+				<form method="GET" action="/staff" class="flex flex-wrap items-center gap-2">
+					<input type="hidden" name="tab" value="directory"/>
+					<input
+						type="search"
+						name="q"
+						value={ data.SearchQuery }
+						placeholder="Sök namn, anställningsnr eller kompetens..."
+						class="w-64 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-1.5 text-sm"
+					/>
+					<select name="status" onchange="this.form.submit()" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-sm">
+						<option value="active" selected?={ data.StatusFilter == "active" }>Aktiva</option>
+						<option value="all" selected?={ data.StatusFilter == "all" }>Alla</option>
+						<option value="inactive" selected?={ data.StatusFilter == "inactive" }>Inaktiva</option>
+					</select>
+					<button type="submit" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">
+						Filtrera
+					</button>
+				</form>
+				<button
+					type="button"
+					@click="addOpen = !addOpen"
+					class="rounded-lg bg-slate-900 dark:bg-slate-100 px-3.5 py-2 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white"
+					x-text="addOpen ? 'Stäng formulär' : '+ Lägg till personal'"
+				></button>
+			</div>
+			<!-- Add New Staff Form -->
+			<div x-show="addOpen" x-cloak class="border-t border-slate-200 dark:border-slate-800 pt-4">
+				<form method="POST" action="/staff/members" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Anställningsnr *</label>
+						<input name="personal_id" required placeholder="t.ex. 42" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 font-mono"/>
+					</div>
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Namn *</label>
+						<input name="name" required placeholder="Förnamn Efternamn" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2"/>
+					</div>
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">E-post</label>
+						<input name="email" type="email" placeholder="namn@13protein.com" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2"/>
+					</div>
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Telefon</label>
+						<input name="phone" type="text" placeholder="+46..." class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2"/>
+					</div>
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Systemroll</label>
+						<select name="app_role" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2">
+							for _, r := range production.AppRoles {
+								<option value={ r } selected?={ r == "op1" }>{ production.AppRoleLabel(r) } ({ r })</option>
+							}
+						</select>
+					</div>
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Skiftlag</label>
+						<select name="shift_team" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2">
+							<option value="">Inget fast lag</option>
+							for _, t := range data.Teams {
+								<option value={ t.Code }>{ t.Name } ({ t.Code })</option>
+							}
+						</select>
+					</div>
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Standardroll i lag</label>
+						<select name="default_station_role" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2">
+							<option value="">Ingen förvald</option>
+							for _, r := range production.StationRoles {
+								<option value={ r }>{ r }</option>
+							}
+						</select>
+					</div>
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Kompetenser</label>
+						<input name="competencies" type="text" placeholder="t.ex. Tappförare, Truck, Pastör" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2"/>
+					</div>
+					<div class="sm:col-span-2 lg:col-span-4 flex justify-end">
+						<button type="submit" class="rounded-lg bg-emerald-700 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-800">
+							Spara ny anställd
+						</button>
+					</div>
+				</form>
+			</div>
+		</div>
+		<!-- Staff Directory Table -->
+		<div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-x-auto">
+			<table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-sm">
+				<thead class="bg-slate-50 dark:bg-slate-800/70 text-left text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+					<tr>
+						<th class="px-4 py-3">Nr</th>
+						<th class="px-4 py-3">Namn &amp; Kontakt</th>
+						<th class="px-4 py-3">Systemroll</th>
+						<th class="px-4 py-3">Skiftlag &amp; Station</th>
+						<th class="px-4 py-3">Kompetenser</th>
+						<th class="px-4 py-3">Status</th>
+						<th class="px-4 py-3 text-right">Åtgärder</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y divide-slate-100 dark:divide-slate-800/70">
+					if len(data.Staff) == 0 {
+						<tr>
+							<td colspan="7" class="px-4 py-8 text-center text-slate-500 dark:text-slate-400">Ingen personal matchade filtret.</td>
+						</tr>
+					} else {
+						for _, m := range data.Staff {
+							<tr class={ staffRowClass(m.Active) }>
+								<td class="px-4 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">{ m.PersonalID }</td>
+								<td class="px-4 py-2.5">
+									<div class="font-semibold text-slate-900 dark:text-slate-100">{ m.Name }</div>
+									<div class="text-xs text-slate-500 dark:text-slate-400">
+										{ valOrDash(m.Email) }
+										if m.Phone != "" {
+											<span> · { m.Phone }</span>
+										}
+									</div>
+								</td>
+								<td class="px-4 py-2.5 whitespace-nowrap">
+									<span class="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+										{ production.AppRoleLabel(m.AppRole) }
+									</span>
+								</td>
+								<td class="px-4 py-2.5 whitespace-nowrap text-xs">
+									<span class="font-mono font-semibold text-slate-800 dark:text-slate-200">{ valOrDash(m.ShiftTeam) }</span>
+									if m.DefaultStationRole != "" {
+										<span class="ml-1.5 rounded bg-sky-100 dark:bg-sky-900/50 px-1.5 py-0.5 font-mono font-bold text-sky-800 dark:text-sky-300">{ m.DefaultStationRole }</span>
+									}
+								</td>
+								<td class="px-4 py-2.5 text-xs text-slate-600 dark:text-slate-400">{ valOrDash(m.Competencies) }</td>
+								<td class="px-4 py-2.5 whitespace-nowrap">
+									if m.Active {
+										<span class="rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 text-xs font-semibold">Aktiv</span>
+									} else {
+										<span class="rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 px-2 py-0.5 text-xs font-semibold">Inaktiv</span>
+									}
+								</td>
+								<td class="px-4 py-2.5 text-right whitespace-nowrap space-x-2">
+									<button
+										type="button"
+										hx-get={ fmt.Sprintf("/staff/members/%d/edit", m.ID) }
+										hx-target="#modal-root"
+										hx-swap="innerHTML"
+										class="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+									>
+										Redigera
+									</button>
+									<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/staff/members/%d/toggle-active", m.ID)) } class="inline">
+										<button
+											type="submit"
+											class="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700"
+										>
+											if m.Active {
+												Avaktivera
+											} else {
+												Aktivera
+											}
+										</button>
+									</form>
+								</td>
+							</tr>
+						}
+					}
+				</tbody>
+			</table>
+		</div>
+	</div>
+}
+
+func staffRowClass(active bool) string {
+	if !active {
+		return "bg-slate-50/70 dark:bg-slate-900/50 opacity-65"
+	}
+	return "hover:bg-slate-50 dark:hover:bg-slate-800/50"
+}
+
+templ StaffEditModal(m StaffMemberRow, teams []TeamRow) {
+	<div
+		class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4"
+		onclick="if(event.target === this) this.remove()"
+	>
+		<div class="w-full max-w-lg rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+			<div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70">
+				<h3 class="text-base font-bold text-slate-900 dark:text-slate-100">Redigera { m.Name }</h3>
+				<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-bold text-xl px-2">×</button>
+			</div>
+			<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/staff/members/%d/update", m.ID)) } class="p-5 space-y-3 text-xs">
+				<div class="grid grid-cols-2 gap-3">
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Anställningsnr</label>
+						<input name="personal_id" required value={ m.PersonalID } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 font-mono"/>
+					</div>
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Namn</label>
+						<input name="name" required value={ m.Name } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2"/>
+					</div>
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">E-post</label>
+						<input name="email" type="email" value={ m.Email } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2"/>
+					</div>
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Telefon</label>
+						<input name="phone" type="text" value={ m.Phone } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2"/>
+					</div>
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Systemroll</label>
+						<select name="app_role" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2">
+							for _, r := range production.AppRoles {
+								<option value={ r } selected?={ r == m.AppRole }>{ production.AppRoleLabel(r) } ({ r })</option>
+							}
+						</select>
+					</div>
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Skiftlag</label>
+						<select name="shift_team" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2">
+							<option value="" selected?={ m.ShiftTeam == "" }>Inget fast lag</option>
+							for _, t := range teams {
+								<option value={ t.Code } selected?={ t.Code == m.ShiftTeam }>{ t.Name } ({ t.Code })</option>
+							}
+						</select>
+					</div>
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Standardroll i lag</label>
+						<select name="default_station_role" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2">
+							<option value="" selected?={ m.DefaultStationRole == "" }>Ingen förvald</option>
+							for _, r := range production.StationRoles {
+								<option value={ r } selected?={ r == m.DefaultStationRole }>{ r }</option>
+							}
+						</select>
+					</div>
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Kompetenser</label>
+						<input name="competencies" type="text" value={ m.Competencies } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2"/>
+					</div>
+				</div>
+				<div class="flex justify-end gap-2 pt-2">
+					<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 font-semibold text-slate-700 dark:text-slate-200">Avbryt</button>
+					<button type="submit" class="rounded-lg bg-slate-900 dark:bg-slate-100 px-5 py-2 font-bold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">Spara ändringar</button>
+				</div>
+			</form>
+		</div>
+	</div>
+}
+
+// Reusable HTMX partial for pre-filling Batchlogg shift startup crew inputs
+templ ShiftCrewInputs(crew production.ShiftCrew, teamName string, hasSchedule bool) {
+	<div class="space-y-3">
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">Bemanning (välj från personal)</label>
+			if hasSchedule {
+				<span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+					Förifylld från Schema
+					if teamName != "" {
+						<span>· { teamName }</span>
+					}
+				</span>
+			} else {
+				<span class="text-[11px] text-slate-400 dark:text-slate-500">Ingen schemalagd bemanning — fyll i manuellt</span>
+			}
+		</div>
+		<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+			<div class="rounded-lg border-2 border-amber-300 dark:border-amber-700 bg-amber-50/70 dark:bg-amber-950/35 p-2.5">
+				<label class="flex items-center justify-between text-xs font-bold text-amber-950 dark:text-amber-200 mb-1">
+					<span>Op1 (Skiftledare · Tappförare)</span>
+					<span class="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white">Skiftledare</span>
+				</label>
+				<input name="crew_p01" type="text" list="staff-list" value={ crew.P01 } placeholder="Välj skiftledare (Op1)..." class="w-full rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm font-semibold"/>
+			</div>
+			<div class="p-2.5">
+				<label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Op2 (Pack / Kartongvikare)</label>
+				<input name="crew_p02" type="text" list="staff-list" value={ crew.P02 } placeholder="Välj operatör..." class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+			</div>
+			<div>
+				<label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Op3 (Avrymmare / Operatör)</label>
+				<input name="crew_p03" type="text" list="staff-list" value={ crew.P03 } placeholder="Valfri..." class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+			</div>
+			<div>
+				<label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Op4 (Extra operatör)</label>
+				<input name="crew_p04" type="text" list="staff-list" value={ crew.P04 } placeholder="Valfri..." class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+			</div>
+			<div>
+				<label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Blandare (Mix)</label>
+				<input name="crew_mixer" type="text" list="staff-list" value={ crew.Mixer } placeholder="Välj blandare..." class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+			</div>
+			<div>
+				<label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Truck / Lager</label>
+				<input name="crew_warehouse" type="text" list="staff-list" value={ crew.Warehouse } placeholder="Välj truckförare..." class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+			</div>
+		</div>
+		<div>
+			<label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Frånvarande (valfri)</label>
+			<input name="crew_absent" type="text" list="staff-list" value={ crew.Absent } placeholder="Ev. frånvarande personal..." class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+		</div>
+	</div>
+}

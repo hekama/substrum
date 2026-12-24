@@ -1,0 +1,694 @@
+package views
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"substrum/internal/production"
+)
+
+templ PlanningPage(data PlanningPageData) {
+	@Layout("Produktionsplanering", "planning") {
+		<div class="space-y-5" hx-ext="sse" sse-connect="/planning/events">
+			<!-- Header: Line Selector + Week Switcher -->
+			<div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3.5 shadow-sm space-y-3">
+				<div class="flex flex-wrap items-center justify-between gap-3">
+					<div>
+						<h1 class="text-lg font-bold text-slate-900 dark:text-slate-100">Produktionsplanering</h1>
+						<p class="text-xs text-slate-500 dark:text-slate-400">Enkelkolumnskörkö per linje · Styr turordningen direkt i Batchlogg</p>
+					</div>
+					<div class="flex flex-wrap items-center gap-2">
+						<span class="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 rounded-full px-2.5 py-0.5">
+							<span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
+							Realtidssynk
+						</span>
+						<a
+							href={ templ.SafeURL(fmt.Sprintf("/batches?line=%s", data.SelectedLine)) }
+							class="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+						>
+							Öppna Batchlogg ({ data.SelectedLine }) →
+						</a>
+					</div>
+				</div>
+
+				<!-- Line Pills + Week Controls -->
+				<div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+					<div class="flex flex-wrap items-center gap-2">
+						<span class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Linje:</span>
+						for _, tab := range data.Lines {
+							<a
+								href={ templ.SafeURL(fmt.Sprintf("/planning?line=%s&week=%s%s", tab.Line, data.WeekKey, completedQuerySuffix(data.ShowCompleted))) }
+								class={ planningLinePillClass(tab.Line == data.SelectedLine) }
+							>
+								<span class="font-mono font-bold">{ tab.Line }</span>
+								<span class="hidden sm:inline text-xs opacity-75">{ tab.Label }</span>
+								<span class={ planningLineCountClass(tab.Line == data.SelectedLine) }>
+									{ strconv.Itoa(tab.QueuedCount) }
+								</span>
+								if tab.HasActive {
+									<span class="h-2 w-2 rounded-full bg-emerald-500" title="Pågående order"></span>
+								}
+							</a>
+						}
+					</div>
+
+					<div class="flex flex-wrap items-center gap-2">
+						<a
+							href={ templ.SafeURL(fmt.Sprintf("/planning?line=%s&week=%s%s", data.SelectedLine, data.PrevWeekKey, completedQuerySuffix(data.ShowCompleted))) }
+							class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+						>
+							←
+						</a>
+						<form method="GET" action="/planning" class="inline-flex">
+							<input type="hidden" name="line" value={ data.SelectedLine }/>
+							if data.ShowCompleted {
+								<input type="hidden" name="completed" value="1"/>
+							}
+							<select
+								name="week"
+								onchange="this.form.submit()"
+								class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100"
+							>
+								for _, opt := range data.WeekOptions {
+									<option value={ opt.Key } selected?={ opt.Key == data.WeekKey }>{ opt.Label }</option>
+								}
+							</select>
+						</form>
+						<a
+							href={ templ.SafeURL(fmt.Sprintf("/planning?line=%s&week=%s%s", data.SelectedLine, data.NextWeekKey, completedQuerySuffix(data.ShowCompleted))) }
+							class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+						>
+							→
+						</a>
+						<a
+							href={ templ.SafeURL(fmt.Sprintf("/planning?line=%s&week=%s%s", data.SelectedLine, data.WeekKey, toggleCompletedQuerySuffix(data.ShowCompleted))) }
+							class={ completedToggleClass(data.ShowCompleted) }
+						>
+							if data.ShowCompleted {
+								Dölj klara ({ strconv.Itoa(len(data.CompletedOrders)) })
+							} else {
+								Visa klara ({ strconv.Itoa(len(data.CompletedOrders)) })
+							}
+						</a>
+					</div>
+				</div>
+			</div>
+
+			<!-- Single-Column Queue Region (SSE live-synced & HTMX swap target) -->
+			<div
+				id="planning-queue-region"
+				hx-get={ fmt.Sprintf("/planning/queue?line=%s&week=%s%s", data.SelectedLine, data.WeekKey, completedQuerySuffix(data.ShowCompleted)) }
+				hx-trigger="sse:orders-updated"
+				hx-swap="innerHTML"
+				class="max-w-3xl mx-auto"
+			>
+				@PlanningQueueColumn(data)
+			</div>
+		</div>
+
+		<!-- SortableJS initialization for drag-and-drop reordering -->
+		<script>
+			(function () {
+				let sortableInstance = null;
+				function initPlanningSortable() {
+					const list = document.getElementById('planned-orders-sortable');
+					if (!list || typeof window.Sortable === 'undefined') return;
+					if (sortableInstance) {
+						try { sortableInstance.destroy(); } catch (_) {}
+						sortableInstance = null;
+					}
+					sortableInstance = window.Sortable.create(list, {
+						handle: '.drag-handle',
+						draggable: '.planning-order-card',
+						animation: 150,
+						ghostClass: 'opacity-40',
+						chosenClass: 'ring-2',
+						onEnd: function () {
+							const ids = Array.from(list.querySelectorAll('.planning-order-card'))
+								.map(function (el) { return parseInt(el.dataset.orderId, 10); })
+								.filter(function (n) { return !isNaN(n) && n > 0; });
+							if (ids.length === 0) return;
+
+							const payload = {
+								line: list.dataset.line || 'B02',
+								week: list.dataset.week || '',
+								order_ids: ids,
+								completed: list.dataset.completed === '1'
+							};
+
+							fetch('/planning/reorder', {
+								method: 'POST',
+								headers: {
+									'Content-Type': 'application/json',
+									'HX-Request': 'true'
+								},
+								body: JSON.stringify(payload)
+							})
+								.then(function (resp) {
+									if (!resp.ok) throw new Error('Reorder failed');
+									return resp.text();
+								})
+								.then(function (html) {
+									const region = document.getElementById('planning-queue-region');
+									if (region) {
+										region.innerHTML = html;
+										if (window.htmx) window.htmx.process(region);
+										initPlanningSortable();
+									}
+								})
+								.catch(function (err) {
+									console.error('Kunde inte spara turordning:', err);
+								});
+						}
+					});
+				}
+				document.addEventListener('DOMContentLoaded', initPlanningSortable);
+				document.addEventListener('htmx:afterSettle', initPlanningSortable);
+				if (document.readyState !== 'loading') {
+					initPlanningSortable();
+				}
+			})();
+		</script>
+	}
+}
+
+templ PlanningQueueColumn(data PlanningPageData) {
+	<div class="space-y-4">
+		if data.FlashMessage != "" {
+			<div class="rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 px-4 py-2.5 text-sm font-medium text-emerald-800 dark:text-emerald-300">
+				{ data.FlashMessage }
+			</div>
+		}
+		if data.ErrorMessage != "" {
+			<div class="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 px-4 py-2.5 text-sm font-medium text-red-800 dark:text-red-300">
+				{ data.ErrorMessage }
+			</div>
+		}
+
+		<!-- Queue Summary Bar -->
+		<div class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-600 dark:text-slate-400">
+			<div class="flex items-center gap-2">
+				<span class="rounded bg-slate-900 dark:bg-slate-700 px-2 py-0.5 font-mono font-bold text-white">{ data.SelectedLine }</span>
+				<span class="font-semibold text-slate-800 dark:text-slate-200">Vecka { strconv.Itoa(data.CurrentWeek) } ({ strconv.Itoa(data.CurrentYear) })</span>
+				<span>·</span>
+				<span>
+					<strong class="font-mono text-slate-900 dark:text-slate-100">{ strconv.Itoa(len(data.ActiveOrders) + len(data.PlannedOrders)) }</strong> i kö
+				</span>
+			</div>
+			<div>
+				Totalt planerat: <strong class="font-mono text-slate-900 dark:text-slate-100">{ formatIntSV(data.TotalPlannedUnits) } st</strong>
+			</div>
+		</div>
+
+		<!-- 1. LOCKED Active / In-Progress Orders (outside SortableJS container) -->
+		if len(data.ActiveOrders) > 0 {
+			<div class="space-y-2">
+				<div class="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-400 px-1">
+					<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+						<rect x="3" y="11" width="18" height="11" rx="2"></rect>
+						<path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+					</svg>
+					Pågående i Batchlogg (låst överst)
+				</div>
+				for _, o := range data.ActiveOrders {
+					<div class="rounded-xl border-2 border-emerald-500 dark:border-emerald-500/80 bg-emerald-50/70 dark:bg-emerald-950/35 p-4 shadow-sm space-y-2">
+						<div class="flex items-start justify-between gap-3">
+							<div class="min-w-0 flex-1 space-y-1">
+								<div class="flex flex-wrap items-center gap-2">
+									<span class="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+										Pågående
+									</span>
+									<span class="font-mono text-xs font-bold bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-slate-900 dark:text-slate-100 rounded px-1.5 py-0.5">
+										{ o.BancoArt }
+									</span>
+									<span class="font-bold text-sm text-slate-900 dark:text-slate-100">{ o.Name }</span>
+								</div>
+								<div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-700 dark:text-slate-300">
+									<span>Planerat: <strong class="font-mono text-slate-900 dark:text-slate-100">{ formatIntSV(o.Amount) } st</strong></span>
+									if o.Result > 0 {
+										<span>Producerat: <strong class="font-mono text-emerald-900 dark:text-emerald-300">{ formatIntSV(o.Result) } st</strong></span>
+									}
+									if o.LidType != "" {
+										<span>Lock: <strong class="text-slate-900 dark:text-slate-100">{ o.LidType }</strong></span>
+									}
+								</div>
+								if o.Comment != "" {
+									<div class="rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 px-2.5 py-1 text-xs text-amber-950 dark:text-amber-200">
+										{ o.Comment }
+									</div>
+								}
+							</div>
+							<div class="flex items-center gap-1.5 shrink-0">
+								<button
+									type="button"
+									hx-get={ fmt.Sprintf("/orders/%d/bom", o.ID) }
+									hx-target="#modal-root"
+									hx-swap="innerHTML"
+									title="Visa BOM & Recept"
+									class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-700"
+								>
+									<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+										<circle cx="12" cy="12" r="10"></circle>
+										<path d="M12 16v-4M12 8h.01"></path>
+									</svg>
+								</button>
+								<button
+									type="button"
+									hx-get={ fmt.Sprintf("/planning/orders/%d/edit?week=%s", o.ID, data.WeekKey) }
+									hx-target="#modal-root"
+									hx-swap="innerHTML"
+									class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+								>
+									Redigera
+								</button>
+							</div>
+						</div>
+					</div>
+				}
+			</div>
+		}
+
+		<!-- 2. SORTABLE Planned Queue (SortableJS drag-and-drop) -->
+		<div class="space-y-2">
+			if len(data.PlannedOrders) > 0 {
+				<div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-1">
+					<span>Planerad turordning (dra för att ändra ordning)</span>
+					<span>{ strconv.Itoa(len(data.PlannedOrders)) } planerade</span>
+				</div>
+			}
+			<div
+				id="planned-orders-sortable"
+				data-line={ data.SelectedLine }
+				data-week={ data.WeekKey }
+				data-completed={ boolToFlag(data.ShowCompleted) }
+				class="space-y-2.5"
+			>
+				if len(data.PlannedOrders) == 0 && len(data.ActiveOrders) == 0 {
+					<div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+						Kön för <strong class="font-mono text-slate-800 dark:text-slate-200">{ data.SelectedLine }</strong> (vecka { strconv.Itoa(data.CurrentWeek) }) är tom. Klicka på <strong>+ Lägg till artikel</strong> nedan.
+					</div>
+				} else {
+					for idx, o := range data.PlannedOrders {
+						{{ prevLid := previousLidInQueue(data.ActiveOrders, data.PlannedOrders, idx) }}
+						{{ lidChanged := prevLid != "" && o.LidType != "" && production.NormalizeLidKey(prevLid) != production.NormalizeLidKey(o.LidType) }}
+						<div
+							class={ plannedOrderCardClass(idx == 0 && len(data.ActiveOrders) == 0) }
+							data-order-id={ strconv.FormatInt(o.ID, 10) }
+						>
+							<div class="flex items-start gap-3">
+								<!-- Drag Handle -->
+								<button
+									type="button"
+									class="drag-handle mt-0.5 flex h-9 w-7 shrink-0 cursor-grab active:cursor-grabbing items-center justify-center rounded-md text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 touch-none"
+									title="Dra för att ändra turordning"
+									aria-label="Dra för att ändra ordning"
+								>
+									<svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+										<circle cx="9" cy="6" r="1.6"></circle>
+										<circle cx="15" cy="6" r="1.6"></circle>
+										<circle cx="9" cy="12" r="1.6"></circle>
+										<circle cx="15" cy="12" r="1.6"></circle>
+										<circle cx="9" cy="18" r="1.6"></circle>
+										<circle cx="15" cy="18" r="1.6"></circle>
+									</svg>
+								</button>
+
+								<!-- Card Content -->
+								<div class="min-w-0 flex-1 space-y-1.5">
+									<div class="flex flex-wrap items-center gap-2">
+										<span class="font-mono text-xs font-bold text-slate-500 dark:text-slate-400">#{ strconv.Itoa(len(data.ActiveOrders) + idx + 1) }</span>
+										<a
+											href={ templ.SafeURL(articlePath(o.BancoArt)) }
+											class="font-mono text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded px-1.5 py-0.5 hover:bg-slate-200 dark:hover:bg-slate-700"
+										>
+											{ o.BancoArt }
+										</a>
+										<span class="font-semibold text-sm text-slate-900 dark:text-slate-100">{ o.Name }</span>
+										if idx == 0 && len(data.ActiveOrders) == 0 {
+											<span class="rounded-full bg-sky-100 dark:bg-sky-900/50 text-sky-800 dark:text-sky-300 px-2 py-0.5 text-[11px] font-bold">Nästa i Batchlogg</span>
+										} else {
+											<span class="rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 text-[11px] font-semibold">{ o.Status }</span>
+										}
+									</div>
+
+									<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+										<span>Antal: <strong class="font-mono text-slate-900 dark:text-slate-100">{ formatIntSV(o.Amount) } st</strong></span>
+										if o.Brand != "" {
+											<span>Märke: <strong class="text-slate-800 dark:text-slate-200">{ o.Brand }</strong></span>
+										}
+										if o.LidType != "" {
+											<span class="inline-flex items-center gap-1">
+												<span>Lock: <strong class="text-slate-800 dark:text-slate-200">{ o.LidType }</strong></span>
+												if lidChanged {
+													<span class="rounded bg-amber-100 dark:bg-amber-900/50 border border-amber-300 dark:border-amber-700 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:text-amber-200">Lockbyte</span>
+												}
+											</span>
+										}
+									</div>
+
+									if o.Comment != "" {
+										<div class="rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 px-2.5 py-1 text-xs text-amber-950 dark:text-amber-200">
+											{ o.Comment }
+										</div>
+									}
+								</div>
+
+								<!-- Quick Actions -->
+								<div class="flex items-center gap-1 shrink-0">
+									<button
+										type="button"
+										hx-get={ fmt.Sprintf("/orders/%d/bom", o.ID) }
+										hx-target="#modal-root"
+										hx-swap="innerHTML"
+										title="Visa BOM & Recept"
+										class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-700"
+									>
+										<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+											<circle cx="12" cy="12" r="10"></circle>
+											<path d="M12 16v-4M12 8h.01"></path>
+										</svg>
+									</button>
+									<button
+										type="button"
+										hx-get={ fmt.Sprintf("/planning/orders/%d/edit?week=%s", o.ID, data.WeekKey) }
+										hx-target="#modal-root"
+										hx-swap="innerHTML"
+										title="Redigera antal eller kommentar"
+										class="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+									>
+										Redigera
+									</button>
+									<button
+										type="button"
+										hx-post={ fmt.Sprintf("/planning/orders/%d/delete", o.ID) }
+										hx-vals={ fmt.Sprintf(`{"week": %q}`, data.WeekKey) }
+										hx-target="#planning-queue-region"
+										hx-swap="innerHTML"
+										hx-confirm={ fmt.Sprintf("Ta bort planerad order %s (%s) ur kön?", o.BancoArt, o.Name) }
+										title="Ta bort ur kö"
+										class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-400 hover:border-red-200 dark:hover:border-red-800 hover:bg-red-50 dark:hover:bg-red-950/50 hover:text-red-700 dark:hover:text-red-400"
+									>
+										<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+											<polyline points="3 6 5 6 21 6"></polyline>
+											<path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+											<path d="M10 11v6M14 11v6"></path>
+										</svg>
+									</button>
+								</div>
+							</div>
+						</div>
+					}
+				}
+			</div>
+		</div>
+
+		<!-- 3. PERSISTENT "+ Lägg till artikel" BLOCK (strictly outside SortableJS, always pinned at bottom) -->
+		<button
+			type="button"
+			hx-get={ fmt.Sprintf("/planning/add-modal?line=%s&week=%s", data.SelectedLine, data.WeekKey) }
+			hx-target="#modal-root"
+			hx-swap="innerHTML"
+			class="w-full rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-white/70 dark:bg-slate-900/70 hover:border-slate-500 dark:hover:border-slate-500 hover:bg-white dark:hover:bg-slate-900 px-5 py-5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition flex items-center justify-center gap-2.5 shadow-sm"
+		>
+			<span class="inline-flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900">
+				<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+					<line x1="12" y1="5" x2="12" y2="19"></line>
+					<line x1="5" y1="12" x2="19" y2="12"></line>
+				</svg>
+			</span>
+			<span class="text-sm font-bold">Lägg till artikel i { data.SelectedLine }-kön</span>
+		</button>
+
+		<!-- 4. Optional Completed Orders (when "Visa klara" is active) -->
+		if data.ShowCompleted && len(data.CompletedOrders) > 0 {
+			<div class="pt-3 space-y-2">
+				<div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-1">
+					Slutförda denna vecka ({ strconv.Itoa(len(data.CompletedOrders)) })
+				</div>
+				<div class="space-y-2 opacity-75">
+					for _, o := range data.CompletedOrders {
+						<div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+							<div class="flex items-center gap-2 min-w-0">
+								<span class="rounded-full bg-slate-200 dark:bg-slate-700 px-2 py-0.5 font-semibold text-slate-700 dark:text-slate-300">{ o.Status }</span>
+								<span class="font-mono font-bold text-slate-700 dark:text-slate-300">{ o.BancoArt }</span>
+								<span class="font-medium text-slate-800 dark:text-slate-200 truncate">{ o.Name }</span>
+							</div>
+							<div class="font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">
+								Utfall: <strong>{ formatIntSV(o.Result) }</strong> / { formatIntSV(o.Amount) } st
+							</div>
+						</div>
+					}
+				</div>
+			</div>
+		}
+	</div>
+}
+
+// HTMX Modal: "+ Lägg till artikel" with live searchable & scrollable article list, quantity, and comment
+templ PlanningAddOrderModal(m PlanningAddModalData) {
+	<div
+		class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4"
+		onclick="if(event.target === this) this.remove()"
+	>
+		<div
+			class="w-full max-w-xl rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden max-h-[92vh] flex flex-col"
+			x-data="{ q: '', selectedArt: '', selectedName: '', amount: '30000', onlyCompat: false }"
+		>
+			<div class="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 shrink-0">
+				<div>
+					<div class="flex items-center gap-2">
+						<span class="rounded bg-slate-900 dark:bg-slate-700 px-2 py-0.5 font-mono text-xs font-bold text-white">{ m.Line }</span>
+						<span class="font-bold text-slate-900 dark:text-slate-100">Lägg till produktionsorder</span>
+						<span class="font-mono text-xs text-slate-500 dark:text-slate-400">{ m.WeekKey }</span>
+					</div>
+					<p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Sök och välj artikel nedan, ange antal och eventuell kommentar.</p>
+				</div>
+				<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-bold text-xl px-2">×</button>
+			</div>
+
+			<form
+				hx-post="/planning/orders"
+				hx-target="#planning-queue-region"
+				hx-swap="innerHTML"
+				hx-on::after-request="if(event.detail.successful) document.getElementById('modal-root').innerHTML = ''"
+				class="p-5 space-y-4 overflow-y-auto flex-1 text-sm"
+			>
+				<input type="hidden" name="line" value={ m.Line }/>
+				<input type="hidden" name="week" value={ m.WeekKey }/>
+				<input type="hidden" name="banco_art" :value="selectedArt" required/>
+
+				<!-- Searchable & Scrollable Article Selector -->
+				<div class="space-y-2">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<label class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">1. Välj artikel *</label>
+						<label class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
+							<input type="checkbox" x-model="onlyCompat" class="rounded border-slate-300 dark:border-slate-600 text-slate-900 dark:bg-slate-950"/>
+							Endast kompatibla med { m.Line }
+						</label>
+					</div>
+					<input
+						type="search"
+						x-model="q"
+						placeholder="Sök på art.nr, namn eller märke..."
+						autofocus
+						class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2 text-sm focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500"
+					/>
+					<div class="max-h-56 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-950">
+						for _, a := range m.Articles {
+							<button
+								type="button"
+								x-show={ fmt.Sprintf("(!onlyCompat || %t) && (q.trim() === '' || %q.includes(q.trim().toLowerCase()))", a.Compatible, strings.ToLower(a.BancoArt+" "+a.Name+" "+a.Brand)) }
+								@click={ fmt.Sprintf("selectedArt = %q; selectedName = %q", a.BancoArt, a.Name) }
+								:class={ fmt.Sprintf("selectedArt === %q ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'hover:bg-slate-50 dark:hover:bg-slate-800/70 text-slate-900 dark:text-slate-100'", a.BancoArt) }
+								class="w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition"
+							>
+								<div class="min-w-0">
+									<div class="flex items-center gap-2">
+										<span class="font-mono text-xs font-bold shrink-0">{ a.BancoArt }</span>
+										<span class="text-xs font-semibold truncate">{ a.Name }</span>
+									</div>
+									<div class="text-[11px] opacity-75 truncate">
+										{ valOrDash(a.Brand) }
+										if a.LidType != "" {
+											<span> · Lock: { a.LidType }</span>
+										}
+									</div>
+								</div>
+								<div class="flex items-center gap-1 shrink-0">
+									if a.ProductType != "" {
+										<span class="rounded bg-slate-200/80 dark:bg-slate-700 text-slate-800 dark:text-slate-200 px-1.5 py-0.5 text-[10px] font-bold">{ a.ProductType }</span>
+									}
+									if a.Compatible {
+										<span class="rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 px-1.5 py-0.5 text-[10px] font-bold">{ m.Line }</span>
+									}
+								</div>
+							</button>
+						}
+					</div>
+					<div x-show="selectedArt !== ''" x-cloak class="rounded-lg bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800/70 px-3 py-2 text-xs text-sky-950 dark:text-sky-200 flex items-center justify-between gap-2">
+						<span>Vald: <strong class="font-mono" x-text="selectedArt"></strong> – <strong x-text="selectedName"></strong></span>
+						<button type="button" @click="selectedArt = ''; selectedName = ''" class="text-sky-700 dark:text-sky-400 hover:underline font-semibold">Byt</button>
+					</div>
+				</div>
+
+				<!-- Quantity (Antal) -->
+				<div class="space-y-1.5">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<label class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">2. Antal (burkar / flaskor) *</label>
+						<div class="flex items-center gap-1">
+							for _, preset := range []string{"15000", "30000", "50000", "60000"} {
+								<button
+									type="button"
+									@click={ fmt.Sprintf("amount = %q", preset) }
+									class="rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
+								>
+									{ preset[:2] }k
+								</button>
+							}
+						</div>
+					</div>
+					<input
+						type="number"
+						name="amount"
+						x-model="amount"
+						min="1"
+						step="1"
+						required
+						placeholder="t.ex. 30000"
+						class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"
+					/>
+				</div>
+
+				<!-- Optional Comment -->
+				<div class="space-y-1">
+					<label class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">3. Kommentar (valfri)</label>
+					<textarea
+						name="comment"
+						rows="2"
+						placeholder="T.ex. specialinstruktion till tappförare, prioritering eller märkning..."
+						class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"
+					></textarea>
+				</div>
+
+				<div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+					<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">
+						Avbryt
+					</button>
+					<button
+						type="submit"
+						:disabled="selectedArt === '' || Number(amount) <= 0"
+						class="rounded-lg bg-slate-900 dark:bg-slate-100 px-5 py-2 text-xs font-bold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white disabled:opacity-45 disabled:cursor-not-allowed"
+					>
+						Lägg till i kö
+					</button>
+				</div>
+			</form>
+		</div>
+	</div>
+}
+
+// HTMX Modal: Edit Order Quantity & Comment
+templ PlanningEditOrderModal(m PlanningEditModalData) {
+	<div
+		class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4"
+		onclick="if(event.target === this) this.remove()"
+	>
+		<div class="w-full max-w-md rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+			<div class="flex items-start justify-between gap-3 px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70">
+				<div>
+					<h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Redigera order</h3>
+					<p class="text-xs text-slate-600 dark:text-slate-400 font-mono">{ m.Order.BancoArt } · { m.Order.Name }</p>
+				</div>
+				<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-bold text-xl px-2">×</button>
+			</div>
+			<form
+				hx-post={ fmt.Sprintf("/planning/orders/%d/update", m.Order.ID) }
+				hx-target="#planning-queue-region"
+				hx-swap="innerHTML"
+				hx-on::after-request="if(event.detail.successful) document.getElementById('modal-root').innerHTML = ''"
+				class="p-5 space-y-4 text-sm"
+			>
+				<input type="hidden" name="week" value={ m.WeekKey }/>
+				<div>
+					<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Planerat antal (st) *</label>
+					<input
+						type="number"
+						name="amount"
+						min="1"
+						required
+						value={ strconv.Itoa(m.Order.Amount) }
+						class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"
+					/>
+				</div>
+				<div>
+					<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Kommentar</label>
+					<textarea name="comment" rows="3" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm">{ m.Order.Comment }</textarea>
+				</div>
+				<div class="flex justify-end gap-2 pt-2">
+					<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Avbryt</button>
+					<button type="submit" class="rounded-lg bg-slate-900 dark:bg-slate-100 px-5 py-2 text-xs font-bold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white">Spara</button>
+				</div>
+			</form>
+		</div>
+	</div>
+}
+
+func planningLinePillClass(active bool) string {
+	if active {
+		return "inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 px-3 py-1.5 text-xs font-semibold text-white dark:text-slate-900 shadow-sm"
+	}
+	return "inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+}
+
+func planningLineCountClass(active bool) string {
+	if active {
+		return "rounded-full bg-white/20 dark:bg-slate-900/15 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white dark:text-slate-900"
+	}
+	return "rounded-full bg-slate-200 dark:bg-slate-700 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 dark:text-slate-200"
+}
+
+func plannedOrderCardClass(nextUp bool) string {
+	if nextUp {
+		return "planning-order-card rounded-xl border-2 border-sky-400 dark:border-sky-500 bg-white dark:bg-slate-900 p-3.5 shadow-sm hover:shadow transition"
+	}
+	return "planning-order-card rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-sm hover:border-slate-300 dark:hover:border-slate-700 transition"
+}
+
+func completedToggleClass(show bool) string {
+	if show {
+		return "rounded-lg bg-slate-900 dark:bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-white dark:text-slate-900"
+	}
+	return "rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+}
+
+func completedQuerySuffix(show bool) string {
+	if show {
+		return "&completed=1"
+	}
+	return ""
+}
+
+func toggleCompletedQuerySuffix(show bool) string {
+	if show {
+		return ""
+	}
+	return "&completed=1"
+}
+
+func boolToFlag(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
+}
+
+func previousLidInQueue(active, planned []PlanningOrderCard, idx int) string {
+	if idx > 0 {
+		return planned[idx-1].LidType
+	}
+	if len(active) > 0 {
+		return active[len(active)-1].LidType
+	}
+	return ""
+}

@@ -1,0 +1,104 @@
+name: substrum-pg
+
+services:
+  # 1. PostgreSQL + TimescaleDB
+  db:
+    image: timescale/timescaledb:latest-pg16
+    container_name: substrum_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - substrum_net
+  
+  
+  mysql-dump:
+    image: mysql:8.0
+    container_name: substrum_mysql_dump
+    profiles: ["migrate"]
+    environment:
+      MYSQL_ROOT_PASSWORD: Hans0lof&Tuggbak
+      MYSQL_DATABASE: BancoMySQL
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - ./migrate/dump:/docker-entrypoint-initdb.d:ro
+    networks:
+      - substrum_net
+
+  # 2. Node-RED för maskintelemetri -> TimescaleDB
+  nodered:
+    image: nodered/node-red:latest
+    container_name: substrum_nodered
+    restart: unless-stopped
+    environment:
+      - TZ=Europe/Stockholm
+    ports:
+      - "127.0.0.1:1880:1880"
+    volumes:
+      - ./nodered/data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - substrum_net
+  
+  caddy:
+    image: caddy:2-alpine
+    container_name: substrum_caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    networks:
+      - substrum_net
+
+    # 3. GOTH + Lit/Alpine-server
+  app:
+    build:
+      context: ./app
+      dockerfile: Dockerfile.dev
+    container_name: substrum_app
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable
+      STORAGE_DIR: /data/storage
+      PORT: "8080"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./app:/workspace
+      - ./storage:/data/storage
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - substrum_net
+
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
+
+networks:
+  substrum_net:
+    driver: bridge

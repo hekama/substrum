@@ -1,0 +1,1479 @@
+package views
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"substrum/internal/production"
+)
+
+func bomItemsJSON(items []production.BomItem) string {
+	if len(items) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(items)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+// =============================================================================
+// 1. MAIN ARTIKLAR WORKSPACE (Artiklar, Valideras!, Veckans produktion, Ändringslogg)
+// =============================================================================
+
+templ ArticlesPage(data ArticleListData) {
+	@Layout("Artiklar", "articles") {
+		<div class="space-y-4" x-data="{ scannerOpen: false, aiModalOpen: false }" hx-ext="sse" sse-connect="/articles/events">
+			<!-- Header & Primary Tabs -->
+			<div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
+				<div class="flex flex-wrap items-center gap-3">
+					<div>
+						<h1 class="text-lg font-bold text-slate-900 dark:text-slate-100">Artikelinformation</h1>
+						<p class="text-xs text-slate-500 dark:text-slate-400">Artiklar, recept, BOM &amp; kvalitetsspecifikationer</p>
+					</div>
+					<div class="inline-flex flex-wrap rounded-lg bg-slate-100 dark:bg-slate-800 p-1 gap-0.5" role="tablist">
+						<a href={ templ.SafeURL(articleTabURL(data.Filter, "all")) } class={ viewToggleClass(data.Filter.Tab == "all") }>
+							Artiklar ({ strconv.Itoa(data.TotalActive) })
+						</a>
+						<a href={ templ.SafeURL(articleTabURL(data.Filter, "validate")) } class={ viewToggleClass(data.Filter.Tab == "validate") + " inline-flex items-center gap-1.5" }>
+							<span>Valideras!</span>
+							if data.UnvalidatedCount > 0 {
+								<span class="inline-flex items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-bold text-white leading-none">
+									{ strconv.Itoa(data.UnvalidatedCount) }
+								</span>
+							}
+						</a>
+						<a href={ templ.SafeURL(articleTabURL(data.Filter, "production")) } class={ viewToggleClass(data.Filter.Tab == "production") }>
+							Veckans produktion
+						</a>
+						<a href={ templ.SafeURL(articleTabURL(data.Filter, "changelog")) } class={ viewToggleClass(data.Filter.Tab == "changelog") }>
+							Ändringslogg
+						</a>
+					</div>
+				</div>
+				<div class="flex flex-wrap items-center gap-2">
+					<span class="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 rounded-full px-2.5 py-0.5">
+						<span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
+						Realtidssynk
+					</span>
+					<button
+						type="button"
+						@click="aiModalOpen = true"
+						class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+						title="AI-receptimport (Gemini PDF-tolkning)"
+					>
+						<svg class="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+							<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+							<polyline points="14 2 14 8 20 8"></polyline>
+							<path d="M12 18v-6M9 15l3-3 3 3"></path>
+						</svg>
+						AI-receptimport
+					</button>
+					<a
+						href="/articles/export.csv"
+						class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+						title="Ladda ner Loftware NiceLabel CSV (UTF-8 BOM, semikolonavgränsad)"
+					>
+						<svg class="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+							<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+							<polyline points="7 10 12 15 17 10"></polyline>
+							<line x1="12" y1="15" x2="12" y2="3"></line>
+						</svg>
+						NiceLabel CSV
+					</a>
+					<a
+						href="/articles/new"
+						class="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 px-3.5 py-1.5 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white"
+					>
+						<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+							<line x1="12" y1="5" x2="12" y2="19"></line>
+							<line x1="5" y1="12" x2="19" y2="12"></line>
+						</svg>
+						Ny artikel
+					</a>
+				</div>
+			</div>
+
+			if data.FlashMessage != "" {
+				<div class="rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 px-4 py-2.5 text-sm font-medium text-emerald-800 dark:text-emerald-300">
+					{ data.FlashMessage }
+				</div>
+			}
+			if data.ErrorMessage != "" {
+				<div class="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 px-4 py-2.5 text-sm font-medium text-red-800 dark:text-red-300">
+					{ data.ErrorMessage }
+				</div>
+			}
+
+			if data.Filter.Tab == "production" {
+				@ArticlesProductionTab(data)
+			} else if data.Filter.Tab == "changelog" {
+				@ArticlesChangeLogTab(data)
+			} else {
+				<!-- Search & Filter Bar (HTMX-driven) -->
+				<form
+					id="article-filter-form"
+					hx-get="/articles/search"
+					hx-target="#articles-list-region"
+					hx-swap="innerHTML"
+					hx-trigger="input changed delay:200ms from:#article-q, search from:#article-q, change from:.article-filter-ctl, sse:article-updated"
+					class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 shadow-sm space-y-3"
+				>
+					<input type="hidden" name="tab" value={ data.Filter.Tab }/>
+					<div class="flex flex-wrap items-center gap-2.5">
+						<div class="flex-1 min-w-[230px] flex items-center gap-2">
+							<input
+								id="article-q"
+								x-ref="searchInput"
+								type="search"
+								name="q"
+								value={ data.Filter.Query }
+								placeholder="Sök art.nr, benämning, kundart, märke, GTIN, lock..."
+								class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 px-3 py-2 text-sm shadow-sm focus:border-slate-500 dark:focus:border-slate-400 focus:outline-none focus:ring-1 focus:ring-slate-500"
+							/>
+							<button
+								type="button"
+								@click="scannerOpen = !scannerOpen"
+								class="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 px-3 py-2 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white"
+							>
+								<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+									<path d="M3 5v14M7 5v14M11 5v14M15 5v14M19 5v14M21 5v14"></path>
+								</svg>
+								<span x-text="scannerOpen ? 'Stäng' : 'Skanna'"></span>
+							</button>
+						</div>
+
+						<select name="type" class="article-filter-ctl rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+							<option value="ALL" selected?={ data.Filter.ProductType == "ALL" }>Alla format</option>
+							<option value="ALU" selected?={ data.Filter.ProductType == "ALU" }>ALU (Burk)</option>
+							<option value="PET" selected?={ data.Filter.ProductType == "PET" }>PET (Flaska)</option>
+						</select>
+
+						<select name="line" class="article-filter-ctl rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+							<option value="ALL" selected?={ data.Filter.Line == "ALL" }>Alla linjer</option>
+							<option value="B01" selected?={ data.Filter.Line == "B01" }>Linje B01</option>
+							<option value="B02" selected?={ data.Filter.Line == "B02" }>Linje B02</option>
+							<option value="P01" selected?={ data.Filter.Line == "P01" }>Linje P01</option>
+						</select>
+
+						<select name="brand" class="article-filter-ctl max-w-[200px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+							<option value="ALL" selected?={ data.Filter.Brand == "ALL" }>Alla märken</option>
+							for _, b := range data.Brands {
+								<option value={ b } selected?={ data.Filter.Brand == b }>{ b }</option>
+							}
+						</select>
+
+						if data.Filter.Tab == "all" {
+							<select name="status" class="article-filter-ctl rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+								<option value="ALL" selected?={ data.Filter.Status == "ALL" }>Alla statusar</option>
+								<option value="Godkänd" selected?={ data.Filter.Status == "Godkänd" }>Godkänd</option>
+								<option value="Granskad" selected?={ data.Filter.Status == "Granskad" }>Granskad</option>
+								<option value="Utkast" selected?={ data.Filter.Status == "Utkast" }>Utkast</option>
+							</select>
+							<label class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer select-none px-1">
+								<input type="checkbox" name="archived" value="1" checked?={ data.Filter.ShowArchived } class="article-filter-ctl rounded border-slate-300 dark:border-slate-600 text-slate-900 dark:bg-slate-950"/>
+								Visa arkiverade
+							</label>
+						}
+
+						<select name="view" class="article-filter-ctl rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+							<option value="cards" selected?={ data.Filter.ViewMode != "table" }>Kortvy</option>
+							<option value="table" selected?={ data.Filter.ViewMode == "table" }>Tabellvy</option>
+						</select>
+					</div>
+				</form>
+
+				<!-- Collapsible Barcode Scanner (direct jump on exact single hit) -->
+				<div x-show="scannerOpen" x-cloak class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4">
+					<sub-barcode-scanner
+						label="Skanna artikel / GTIN (burk, kartong eller pall)"
+						placeholder="Skanna eller skriv streckkod / GTIN..."
+						@value-change="const v = (($event.detail && $event.detail.value) || '').trim(); if (!v) return; $refs.searchInput.value = v; htmx.ajax('GET', '/articles/barcode-lookup?q=' + encodeURIComponent(v), { target: '#articles-list-region', swap: 'innerHTML' }); if ($event.detail && $event.detail.source === 'scan') { scannerOpen = false; }"
+					></sub-barcode-scanner>
+				</div>
+
+				<!-- Dynamic HTMX List Region -->
+				<div id="articles-list-region">
+					@ArticlesListContent(data)
+				</div>
+			}
+
+			@AiRecipeImportPlaceholderModal()
+		</div>
+	}
+}
+
+templ ArticlesListContent(data ArticleListData) {
+	<div class="space-y-4">
+		if data.ErrorMessage != "" {
+			<div class="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 px-4 py-2.5 text-sm font-medium text-red-800 dark:text-red-300">
+				{ data.ErrorMessage }
+			</div>
+		}
+		<div class="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 px-1">
+			<span>
+				Visar <strong class="font-mono text-slate-800 dark:text-slate-200">{ strconv.Itoa(len(data.Articles)) }</strong>
+				if data.Filter.Tab == "validate" {
+					<span> ovaliderade artiklar</span>
+				} else {
+					<span> artiklar</span>
+				}
+			</span>
+			if data.Filter.Query != "" {
+				<span>Sökfilter: <span class="font-mono text-slate-700 dark:text-slate-300">{ data.Filter.Query }</span></span>
+			}
+		</div>
+		if len(data.Articles) == 0 {
+			<div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-10 text-center text-sm text-slate-500 dark:text-slate-400">
+				if data.Filter.Tab == "validate" {
+					Alla aktiva artiklar är godkända.
+				} else {
+					Inga artiklar matchar dina filter.
+				}
+			</div>
+		} else if data.Filter.ViewMode == "table" {
+			@ArticlesTableView(data.Articles, data.Filter)
+		} else {
+			@ArticlesCardsView(data.Groups, data.Filter)
+		}
+	</div>
+}
+
+templ ArticlesCardsView(groups []ArticleBrandGroup, filter ArticleFilter) {
+	<div class="space-y-5">
+		for _, g := range groups {
+			<section class="space-y-2.5">
+				<div class="flex items-center justify-between rounded-lg bg-slate-200/70 dark:bg-slate-800/80 px-3.5 py-2 text-xs font-bold text-slate-800 dark:text-slate-200">
+					<span>{ g.Brand }</span>
+					<span class="font-mono text-slate-600 dark:text-slate-400">{ strconv.Itoa(len(g.Articles)) } st</span>
+				</div>
+				<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+					for _, a := range g.Articles {
+						<div class={ cardContainerClass(a.Active) }>
+							<a href={ templ.SafeURL(articlePath(a.BancoArt)) } class="block space-y-2 flex-1">
+								<div class="flex items-start justify-between gap-2">
+									<div class="flex items-center gap-1.5">
+										@articleStatusIcon(a.Status)
+										<span class={ "font-mono text-base font-bold " + articleNumberTextClass(a.Status) }>{ a.BancoArt }</span>
+									</div>
+									<div class="flex flex-wrap items-center justify-end gap-1">
+										<span class={ "rounded-full px-2 py-0.5 text-[11px] font-bold " + productTypeBadgeClass(a.ProductType) }>
+											{ firstOrDefault(a.ProductType, "ALU") }
+										</span>
+										for _, ln := range a.CompatibleLines {
+											<span class="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:text-slate-300">{ ln }</span>
+										}
+										if !a.Active {
+											<span class="rounded-full bg-slate-200 dark:bg-slate-700 px-2 py-0.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">Arkiverad</span>
+										}
+									</div>
+								</div>
+								<div class="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">{ a.Name }</div>
+								<div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+									<span>{ valOrDash(a.ProductSizeML) } ml</span>
+									<span>Lock: <strong class="text-slate-800 dark:text-slate-200">{ valOrDash(a.LidType) }</strong></span>
+									<span>Burk: <strong class="text-slate-800 dark:text-slate-200">{ valOrDash(a.CanType) }</strong></span>
+									if a.CO2Nominal != "" {
+										<span>CO2: <strong class="font-mono text-slate-800 dark:text-slate-200">{ a.CO2Nominal }</strong></span>
+									}
+									if a.BrixNominal != "" {
+										<span>Brix: <strong class="font-mono text-slate-800 dark:text-slate-200">{ a.BrixNominal }</strong></span>
+									}
+								</div>
+								if a.Notes != "" {
+									<div class="rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 px-2.5 py-1.5 text-xs text-amber-900 dark:text-amber-200 line-clamp-2">
+										{ a.Notes }
+									</div>
+								}
+							</a>
+							<div class="flex flex-wrap items-center gap-1.5 pt-2.5 mt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+								if a.Status != "Godkänd" && a.Active {
+									<form method="POST" action={ templ.SafeURL(articlePath(a.BancoArt) + "/status") } class="inline">
+										<input type="hidden" name="status" value="Godkänd"/>
+										<input type="hidden" name="return_to" value={ articleTabURL(filter, filter.Tab) }/>
+										<button type="submit" class="rounded-md border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1 font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50">
+											Validera
+										</button>
+									</form>
+								}
+								<a href={ templ.SafeURL(articlePath(a.BancoArt) + "/edit") } class="rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">
+									Redigera
+								</a>
+								<a href={ templ.SafeURL(articlePath(a.BancoArt) + "/clone") } class="rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">
+									Kopia
+								</a>
+								<form method="POST" action={ templ.SafeURL(articlePath(a.BancoArt) + "/archive") } class="inline ml-auto">
+									<input type="hidden" name="active" value={ strconv.FormatBool(!a.Active) }/>
+									<input type="hidden" name="return_to" value={ articleTabURL(filter, filter.Tab) }/>
+									<button
+										type="submit"
+										class="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-slate-600 dark:text-slate-400 hover:bg-red-50 dark:hover:bg-red-950/50 hover:text-red-700 dark:hover:text-red-300 hover:border-red-200 dark:hover:border-red-800"
+										title={ archiveActionTitle(a.Active) }
+									>
+										if a.Active {
+											Arkivera
+										} else {
+											Återställ
+										}
+									</button>
+								</form>
+							</div>
+						</div>
+					}
+				</div>
+			</section>
+		}
+	</div>
+}
+
+templ ArticlesTableView(articles []ArticleDetail, filter ArticleFilter) {
+	<div class="overflow-x-auto bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+		<table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-sm">
+			<thead class="bg-slate-50 dark:bg-slate-800/70 text-left text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+				<tr>
+					<th class="px-3.5 py-3">Art.nr</th>
+					<th class="px-3.5 py-3">Benämning</th>
+					<th class="px-3.5 py-3">Märke</th>
+					<th class="px-3.5 py-3">Format / Linje</th>
+					<th class="px-3.5 py-3">Status</th>
+					<th class="px-3.5 py-3">GTIN (Burk)</th>
+					<th class="px-3.5 py-3">Lock</th>
+					<th class="px-3.5 py-3 text-right">Brix / CO2</th>
+					<th class="px-3.5 py-3 text-right">BB (+d)</th>
+					<th class="px-3.5 py-3 text-right">Åtgärder</th>
+				</tr>
+			</thead>
+			<tbody class="divide-y divide-slate-100 dark:divide-slate-800/70">
+				for _, a := range articles {
+					<tr class={ tableRowClass(a.Active) }>
+						<td class="px-3.5 py-2.5 whitespace-nowrap">
+							<a href={ templ.SafeURL(articlePath(a.BancoArt)) } class={ "inline-flex items-center gap-1.5 font-mono font-bold hover:underline " + articleNumberTextClass(a.Status) }>
+								@articleStatusIcon(a.Status)
+								<span>{ a.BancoArt }</span>
+							</a>
+						</td>
+						<td class="px-3.5 py-2.5 font-medium text-slate-900 dark:text-slate-100">
+							<a href={ templ.SafeURL(articlePath(a.BancoArt)) } class="hover:underline">{ a.Name }</a>
+						</td>
+						<td class="px-3.5 py-2.5 text-slate-600 dark:text-slate-400">{ valOrDash(a.Brand) }</td>
+						<td class="px-3.5 py-2.5 whitespace-nowrap">
+							<span class={ "rounded-full px-2 py-0.5 text-[11px] font-bold " + productTypeBadgeClass(a.ProductType) }>
+								{ firstOrDefault(a.ProductType, "ALU") }
+							</span>
+							if len(a.CompatibleLines) > 0 {
+								<span class="ml-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">{ strings.Join(a.CompatibleLines, "/") }</span>
+							}
+						</td>
+						<td class="px-3.5 py-2.5 whitespace-nowrap">
+							<span class={ "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold " + articleStatusBadgeClass(a.Status) }>
+								{ a.Status }
+							</span>
+							if !a.Active {
+								<span class="ml-1 rounded-full bg-slate-200 dark:bg-slate-700 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">Arkiverad</span>
+							}
+						</td>
+						<td class="px-3.5 py-2.5 font-mono text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">{ valOrDash(a.GTIN) }</td>
+						<td class="px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-300">{ valOrDash(a.LidType) }</td>
+						<td class="px-3.5 py-2.5 text-right font-mono text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
+							{ valOrDash(a.BrixNominal) } / { valOrDash(a.CO2Nominal) }
+						</td>
+						<td class="px-3.5 py-2.5 text-right font-mono text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">{ strconv.Itoa(a.BBDays) }</td>
+						<td class="px-3.5 py-2.5 text-right whitespace-nowrap space-x-1">
+							if a.RecipeLink != nil {
+								<a href={ templ.SafeURL(a.RecipeLink.ViewURL) } target="_blank" rel="noopener noreferrer" class="inline-flex items-center rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50" title="Öppna recept i Google Drive">
+									PDF
+								</a>
+							}
+							<a href={ templ.SafeURL(articlePath(a.BancoArt) + "/edit") } class="inline-flex items-center rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">
+								Redigera
+							</a>
+							<a href={ templ.SafeURL(articlePath(a.BancoArt) + "/clone") } class="inline-flex items-center rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">
+								Kopia
+							</a>
+						</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	</div>
+}
+
+// =============================================================================
+// 2. VECKANS PRODUKTION & ÄNDRINGSLOGG TABS
+// =============================================================================
+
+templ ArticlesProductionTab(data ArticleListData) {
+	<div class="space-y-3">
+		<div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3">
+			<div class="text-sm font-bold text-slate-900 dark:text-slate-100">
+				Vecka { strconv.Itoa(data.CurrentWeek) } ({ strconv.Itoa(data.CurrentYear) }) – Planerad produktion
+			</div>
+			<div class="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-1 gap-0.5">
+				for _, ln := range []string{"ALL", "B01", "B02", "P01"} {
+					<a
+						href={ templ.SafeURL(fmt.Sprintf("/?tab=production&prod_line=%s", ln)) }
+						class={ viewToggleClass(data.Filter.ProdLine == ln) }
+					>
+						if ln == "ALL" {
+							Alla linjer
+						} else {
+							{ ln }
+						}
+					</a>
+				}
+			</div>
+		</div>
+		if len(data.WeekOrders) == 0 {
+			<div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+				Inga planerade produktionsordrar hittades för vecka { strconv.Itoa(data.CurrentWeek) }.
+			</div>
+		} else {
+			<div class="overflow-x-auto bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+				<table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-sm">
+					<thead class="bg-slate-50 dark:bg-slate-800/70 text-left text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+						<tr>
+							<th class="px-4 py-3">Linje</th>
+							<th class="px-4 py-3">Status</th>
+							<th class="px-4 py-3">Art.nr</th>
+							<th class="px-4 py-3">Benämning</th>
+							<th class="px-4 py-3 text-right">Planerat</th>
+							<th class="px-4 py-3 text-right">Utfall</th>
+							<th class="px-4 py-3">Kommentar</th>
+							<th class="px-4 py-3 text-right">Artikelblad</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-slate-100 dark:divide-slate-800/70">
+						for _, o := range data.WeekOrders {
+							<tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+								<td class="px-4 py-2.5 font-mono font-bold text-slate-900 dark:text-slate-100">{ o.Line }</td>
+								<td class="px-4 py-2.5">
+									<span class="rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-700 dark:text-slate-300">{ o.Status }</span>
+								</td>
+								<td class="px-4 py-2.5 font-mono font-semibold text-slate-800 dark:text-slate-200">{ valOrDash(o.BancoArt) }</td>
+								<td class="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100">{ o.Name }</td>
+								<td class="px-4 py-2.5 text-right font-mono text-slate-700 dark:text-slate-300">{ formatKAmount(o.Amount) }</td>
+								<td class="px-4 py-2.5 text-right font-mono text-slate-700 dark:text-slate-300">{ intOrDash(o.Result) }</td>
+								<td class="px-4 py-2.5 text-xs text-slate-600 dark:text-slate-400">{ valOrDash(o.Comment) }</td>
+								<td class="px-4 py-2.5 text-right">
+									if o.BancoArt != "" {
+										<a href={ templ.SafeURL(articlePath(o.BancoArt)) } class="inline-flex items-center rounded-md bg-slate-900 dark:bg-slate-100 px-2.5 py-1 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white">
+											Gå till artikel →
+										</a>
+									}
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+	</div>
+}
+
+templ ArticlesChangeLogTab(data ArticleListData) {
+	<div class="overflow-x-auto bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+		if len(data.ChangeLogs) == 0 {
+			<div class="p-8 text-center text-sm text-slate-500 dark:text-slate-400">Ingen ändringslogg registrerad ännu.</div>
+		} else {
+			<table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+				<thead class="bg-slate-50 dark:bg-slate-800/70 text-left font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+					<tr>
+						<th class="px-3.5 py-3">Tid</th>
+						<th class="px-3.5 py-3">Tabell</th>
+						<th class="px-3.5 py-3">Art.nr</th>
+						<th class="px-3.5 py-3">Åtgärd</th>
+						<th class="px-3.5 py-3">Gammalt värde</th>
+						<th class="px-3.5 py-3">Nytt värde</th>
+						<th class="px-3.5 py-3">Ändrad av</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y divide-slate-100 dark:divide-slate-800/70">
+					for _, l := range data.ChangeLogs {
+						<tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50 align-top">
+							<td class="px-3.5 py-2 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">{ l.ChangedAt }</td>
+							<td class="px-3.5 py-2 whitespace-nowrap">
+								<span class="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-medium text-slate-600 dark:text-slate-300">{ l.TableName }</span>
+							</td>
+							<td class="px-3.5 py-2 whitespace-nowrap">
+								<a href={ templ.SafeURL(articlePath(l.RecordID)) } class="font-mono font-semibold text-sky-700 dark:text-sky-400 hover:underline">
+									{ l.RecordID }
+								</a>
+							</td>
+							<td class="px-3.5 py-2 font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">{ l.Action }</td>
+							<td class="px-3.5 py-2 text-slate-500 dark:text-slate-400 max-w-xs break-words">{ valOrDash(l.OldValue) }</td>
+							<td class="px-3.5 py-2 text-slate-900 dark:text-slate-100 max-w-xs break-words">{ valOrDash(l.NewValue) }</td>
+							<td class="px-3.5 py-2 text-slate-600 dark:text-slate-400 whitespace-nowrap">{ valOrDash(l.ChangedBy) }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		}
+	</div>
+}
+
+// =============================================================================
+// 3. ARTICLE DETAIL / PRODUCT SHEET (Artikelblad)
+// =============================================================================
+
+templ ArticleDetailPage(a ArticleDetail, flashMsg string, errMsg string) {
+	@Layout(fmt.Sprintf("%s – %s", a.BancoArt, a.Name), "articles") {
+		<div class="space-y-5" x-data="{ previewOpen: false, aiModalOpen: false }">
+			if flashMsg != "" {
+				<div class="rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 px-4 py-2.5 text-sm font-medium text-emerald-800 dark:text-emerald-300 print:hidden">
+					{ flashMsg }
+				</div>
+			}
+			if errMsg != "" {
+				<div class="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 px-4 py-2.5 text-sm font-medium text-red-800 dark:text-red-300 print:hidden">
+					{ errMsg }
+				</div>
+			}
+
+			<!-- Header Card -->
+			<div class="bg-white dark:bg-slate-900 print:bg-white rounded-xl border border-slate-200 dark:border-slate-800 print:border-slate-300 shadow-sm p-5 space-y-4">
+				<div class="flex flex-wrap items-start justify-between gap-4">
+					<div class="space-y-1.5">
+						<a href="/" class="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 print:hidden">
+							← Tillbaka till artikellistan
+						</a>
+						<div class="flex flex-wrap items-center gap-2">
+							@articleStatusIcon(a.Status)
+							<span class={ "font-mono text-2xl font-extrabold tracking-tight " + articleNumberTextClass(a.Status) }>{ a.BancoArt }</span>
+							<span class={ "rounded-full px-2.5 py-0.5 text-xs font-bold " + productTypeBadgeClass(a.ProductType) }>
+								{ firstOrDefault(a.ProductType, "ALU") }
+							</span>
+							<span class={ "rounded-full px-2.5 py-0.5 text-xs font-bold " + articleStatusBadgeClass(a.Status) }>
+								{ a.Status }
+							</span>
+							for _, ln := range a.CompatibleLines {
+								<span class="rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2 py-0.5 font-mono text-xs font-semibold text-slate-700 dark:text-slate-300">{ ln }</span>
+							}
+							if !a.Active {
+								<span class="rounded-full bg-slate-200 dark:bg-slate-700 px-2.5 py-0.5 text-xs font-bold text-slate-700 dark:text-slate-300">Arkiverad</span>
+							}
+						</div>
+						<h1 class="text-xl font-bold text-slate-900 dark:text-slate-100 print:text-slate-900">{ a.Name }</h1>
+						<div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+							<span>Märke: <strong class="text-slate-800 dark:text-slate-200 print:text-slate-900">{ valOrDash(a.Brand) }</strong></span>
+							<span>Redigerad av: <strong class="text-slate-800 dark:text-slate-200 print:text-slate-900">{ valOrDash(a.Editor) }</strong></span>
+							if a.CreatedAt != "" {
+								<span>Skapad: <strong class="font-mono text-slate-700 dark:text-slate-300 print:text-slate-800">{ a.CreatedAt }</strong></span>
+							}
+							if a.UpdatedAt != "" {
+								<span>Uppdaterad: <strong class="font-mono text-slate-700 dark:text-slate-300 print:text-slate-800">{ a.UpdatedAt }</strong></span>
+							}
+						</div>
+					</div>
+
+					<div class="flex flex-wrap items-center gap-2 print:hidden">
+						if a.Status != "Godkänd" {
+							<form method="POST" action={ templ.SafeURL(articlePath(a.BancoArt) + "/status") } class="inline">
+								<input type="hidden" name="status" value="Godkänd"/>
+								<button type="submit" class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700">
+									Validera (Godkänd)
+								</button>
+							</form>
+						}
+						<a href={ templ.SafeURL(articlePath(a.BancoArt) + "/edit") } class="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 px-3.5 py-2 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white">
+							Redigera
+						</a>
+						<a href={ templ.SafeURL(articlePath(a.BancoArt) + "/clone") } class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">
+							Redigera kopia
+						</a>
+						<button type="button" onclick="window.print()" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">
+							Skriv ut
+						</button>
+						<form method="POST" action={ templ.SafeURL(articlePath(a.BancoArt) + "/archive") } class="inline">
+							<input type="hidden" name="active" value={ strconv.FormatBool(!a.Active) }/>
+							<button
+								type="submit"
+								class={ archiveButtonClass(a.Active) }
+							>
+								if a.Active {
+									Arkivera
+								} else {
+									Återställ
+								}
+							</button>
+						</form>
+					</div>
+				</div>
+
+				<!-- Recipe Banner (Google Drive PDF + AI Import Placeholder) -->
+				<div class="rounded-xl border border-sky-200 dark:border-sky-800/70 bg-sky-50/70 dark:bg-sky-950/40 print:bg-sky-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+					<div class="min-w-0">
+						<div class="text-xs font-bold text-sky-950 dark:text-sky-200 print:text-sky-950">Receptfil &amp; Produktblad</div>
+						if a.RecipeLink != nil {
+							<div class="font-mono text-xs text-sky-800 dark:text-sky-300 print:text-sky-800 truncate">{ a.RecipeLink.Label }</div>
+						} else {
+							<div class="text-xs text-slate-500 dark:text-slate-400">Ingen receptfil kopplad ännu</div>
+						}
+					</div>
+					<div class="flex flex-wrap items-center gap-2 print:hidden">
+						if a.RecipeLink != nil {
+							if a.RecipeLink.PreviewURL != "" {
+								<button type="button" @click="previewOpen = true" class="rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800">
+									Förhandsgranska PDF
+								</button>
+							}
+							<a href={ templ.SafeURL(a.RecipeLink.ViewURL) } target="_blank" rel="noopener noreferrer" class="rounded-lg border border-sky-300 dark:border-sky-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-sky-900 dark:text-sky-200 hover:bg-sky-50 dark:hover:bg-slate-800">
+								if a.RecipeLink.IsDirectID {
+									Öppna i Google Drive
+								} else {
+									Sök i Google Drive
+								}
+							</a>
+						}
+						<button type="button" @click="aiModalOpen = true" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">
+							AI-import (Gemini)
+						</button>
+					</div>
+				</div>
+			</div>
+
+			<!-- Section 1: Data för märkning -->
+			<section class="bg-white dark:bg-slate-900 print:bg-white rounded-xl border border-slate-200 dark:border-slate-800 print:border-slate-300 shadow-sm p-5 space-y-3">
+				<h2 class="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Data för märkning</h2>
+				<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+					@kvBox("Artnr (Banco_Art)", a.BancoArt, true, false)
+					@kvBox("Kunds artnr", valOrDash(a.CustomerArt), true, false)
+					@kvBox("Kundens benämning (Etikett)", firstOrDefault(a.NamePrint, a.Name), false, false)
+					@kvBox("Batch-prefix", firstOrDefault(a.BatchPrefix, a.BancoArt), true, false)
+					@kvBox(fmt.Sprintf("Bäst före (+%d dagar från idag)", a.BBDays), a.BBFPreview, true, true)
+					if a.IsFazer {
+						@kvBox("Julianskt datum (Fazer, idag)", a.JulianToday, true, true)
+					}
+					@kvBox("EAN (Streckkod Burk)", valOrDash(a.GTIN), true, false)
+					@kvBox("Kartongens streckkod (GTIN DFP)", valOrDash(a.GTINDfp), true, false)
+					@kvBox("Streckkod Pall (GTIN Pall)", valOrDash(a.GTINPallet), true, false)
+				</div>
+				if a.Notes != "" {
+					<div class="rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 print:bg-amber-50 px-3.5 py-2.5 text-sm text-amber-950 dark:text-amber-200 print:text-amber-950 whitespace-pre-line">
+						<div class="text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 mb-0.5">Anteckningar</div>
+						{ a.Notes }
+					</div>
+				}
+			</section>
+
+			<!-- Section 2: Förpackningsinformation & BOM -->
+			<section class="bg-white dark:bg-slate-900 print:bg-white rounded-xl border border-slate-200 dark:border-slate-800 print:border-slate-300 shadow-sm p-5 space-y-3">
+				<h2 class="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Förpackningsinformation &amp; BOM</h2>
+				<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+					@kvBox("Produkttyp (Material)", firstOrDefault(a.ProductType, "–"), false, false)
+					@kvBox("Produktstorlek", suffixIfSet(a.ProductSizeML, " ml"), true, false)
+					@kvBox("Burktyp", valOrDash(a.CanType), false, false)
+					@kvBox("Locktyp", valOrDash(a.LidType), false, true)
+					@kvBox("Etiketteras", boolLabelSV(a.HasCanLabel), false, false)
+					@kvBox(canLabelHeading(a.HasCanLabel), valOrDash(a.CanLabelName), false, false)
+					@kvBox("Kartongtyp (DFP_Tray)", valOrDash(a.DFPTray), false, false)
+					@kvBox("Enheter per tråg", intOrDash(a.DFPSize), true, false)
+					@kvBox("Antal tråg per pall", intOrDash(a.DFPsPerPallet), true, false)
+					@kvBox("Enheter per pall (beräknat)", unitsPerPalletLabel(a.UnitsPerPal), true, true)
+					@kvBox("Palltyp", valOrDash(a.PalletType), false, false)
+					@kvBox("Logotypbild (NiceLabel)", valOrDash(a.LogotypeImage), false, false)
+				</div>
+			</section>
+
+			<!-- Section 3: Fyllningsinformation & Kvalitetsspecifikationer -->
+			<section class="bg-white dark:bg-slate-900 print:bg-white rounded-xl border border-slate-200 dark:border-slate-800 print:border-slate-300 shadow-sm p-5 space-y-4">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<h2 class="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Fyllningsinformation &amp; Kvalitetstoleranser</h2>
+					<span class="text-xs text-slate-500 dark:text-slate-400">Fryses automatiskt vid batchstart i Batchlogg</span>
+				</div>
+				<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+					@specBox("Brix", a.BrixSpec.Label, a.BrixSpec.Hint)
+					@specBox("CO2 (Kolsyra)", a.CO2Spec.Label, a.CO2Spec.Hint)
+					@specBox("Pastörtemp", a.PasteurSpec.Label, a.PasteurSpec.Hint)
+					@specBox("pH", firstOrDefault(a.PHSpec.Label, "Standard"), a.PHSpec.Hint)
+					@specBox("Fyllhöjd", valOrDash(a.FillHeightSpec.Label), a.FillHeightSpec.Hint)
+				</div>
+				<div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+					<div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 print:bg-slate-50 p-3.5 space-y-2">
+						<div class="text-xs font-bold text-slate-800 dark:text-slate-200 print:text-slate-800">Inställningar Linje B01 (L1)</div>
+						<div class="grid grid-cols-2 gap-2">
+							@kvBox("Kolsyrainställning B01", valOrDash(a.L1CO2), true, false)
+							@kvBox("Mixerinställning B01", valOrDash(a.L1Mixer), true, false)
+						</div>
+					</div>
+					<div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 print:bg-slate-50 p-3.5 space-y-2">
+						<div class="text-xs font-bold text-slate-800 dark:text-slate-200 print:text-slate-800">Inställningar Linje B02 (L2)</div>
+						<div class="grid grid-cols-3 gap-2">
+							@kvBox("Kolsyra B02", valOrDash(a.L2CO2), true, false)
+							@kvBox("Mixer B02", valOrDash(a.L2Mixer), true, false)
+							@kvBox("Vattenpump B02", valOrDash(a.L2Water), true, false)
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<!-- Section 4: Receptkomponenter & Extra BOM (HTMX inline CRUD) -->
+			<div id="article-bom-items-section">
+				@ArticleBomItemsSection(a)
+			</div>
+
+			<!-- Section 5: Ändringslogg för denna artikel -->
+			if len(a.ChangeLogs) > 0 {
+				<section class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 space-y-3 print:hidden">
+					<h2 class="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Ändringshistorik ({ strconv.Itoa(len(a.ChangeLogs)) })</h2>
+					<div class="overflow-x-auto">
+						<table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+							<thead class="bg-slate-50 dark:bg-slate-800/70 text-left font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+								<tr>
+									<th class="px-3 py-2">Tid</th>
+									<th class="px-3 py-2">Åtgärd</th>
+									<th class="px-3 py-2">Gammalt</th>
+									<th class="px-3 py-2">Nytt</th>
+									<th class="px-3 py-2">Av</th>
+								</tr>
+							</thead>
+							<tbody class="divide-y divide-slate-100 dark:divide-slate-800/70">
+								for _, l := range a.ChangeLogs {
+									<tr class="align-top">
+										<td class="px-3 py-2 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">{ l.ChangedAt }</td>
+										<td class="px-3 py-2 font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">{ l.Action }</td>
+										<td class="px-3 py-2 text-slate-500 dark:text-slate-400 max-w-xs break-words">{ valOrDash(l.OldValue) }</td>
+										<td class="px-3 py-2 text-slate-900 dark:text-slate-100 max-w-xs break-words">{ valOrDash(l.NewValue) }</td>
+										<td class="px-3 py-2 text-slate-600 dark:text-slate-400 whitespace-nowrap">{ valOrDash(l.ChangedBy) }</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				</section>
+			}
+
+			<!-- Google Drive PDF Preview Modal -->
+			if a.RecipeLink != nil && a.RecipeLink.PreviewURL != "" {
+				<div x-show="previewOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 dark:bg-black/80 p-4 print:hidden" @click.self="previewOpen = false">
+					<div class="bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-5xl h-[85vh] flex flex-col overflow-hidden">
+						<div class="flex items-center justify-between px-4 py-3 bg-slate-900 dark:bg-slate-950 text-white">
+							<span class="text-sm font-bold">Förhandsgranskning recept – { a.BancoArt } { a.Name }</span>
+							<button type="button" @click="previewOpen = false" class="rounded-md bg-slate-700 px-3 py-1 text-xs font-semibold hover:bg-slate-600">
+								Stäng
+							</button>
+						</div>
+						<iframe src={ a.RecipeLink.PreviewURL } class="flex-1 w-full border-0" allow="autoplay"></iframe>
+					</div>
+				</div>
+			}
+
+			@AiRecipeImportPlaceholderModal()
+		</div>
+	}
+}
+
+templ ArticleBomItemsSection(a ArticleDetail) {
+	<section class="bg-white dark:bg-slate-900 print:bg-white rounded-xl border border-slate-200 dark:border-slate-800 print:border-slate-300 shadow-sm p-5 space-y-3">
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<h2 class="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Receptkomponenter &amp; Extra BOM ({ strconv.Itoa(len(a.RecipeItems)) })</h2>
+			<span class="text-xs text-slate-500 dark:text-slate-400">Ingredienser, aromer, koncentrat och extra förpackningsmaterial</span>
+		</div>
+		if len(a.RecipeItems) == 0 {
+			<div class="rounded-lg border border-dashed border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 px-4 py-4 text-xs text-slate-500 dark:text-slate-400 text-center">
+				Inga extra receptkomponenter registrerade på denna artikel ännu.
+			</div>
+		} else {
+			<div class="overflow-x-auto">
+				<table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+					<thead class="bg-slate-50 dark:bg-slate-800/70 text-left font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+						<tr>
+							<th class="px-3 py-2">Typ</th>
+							<th class="px-3 py-2">Kod / Art.nr</th>
+							<th class="px-3 py-2">Komponent / Ingrediens</th>
+							<th class="px-3 py-2 text-right">Mängd</th>
+							<th class="px-3 py-2">Enhet</th>
+							<th class="px-3 py-2">Notering</th>
+							<th class="px-3 py-2 text-right print:hidden"></th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-slate-100 dark:divide-slate-800/70">
+						for _, it := range a.RecipeItems {
+							<tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+								<td class="px-3 py-2 whitespace-nowrap">
+									<span class={ "rounded-full px-2 py-0.5 text-[11px] font-semibold " + bomItemTypeBadgeClass(it.ItemType) }>
+										{ bomItemTypeLabel(it.ItemType) }
+									</span>
+								</td>
+								<td class="px-3 py-2 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">{ valOrDash(it.Code) }</td>
+								<td class="px-3 py-2 font-semibold text-slate-900 dark:text-slate-100">{ it.Name }</td>
+								<td class="px-3 py-2 text-right font-mono text-slate-800 dark:text-slate-200 whitespace-nowrap">{ valOrDash(it.Quantity) }</td>
+								<td class="px-3 py-2 text-slate-600 dark:text-slate-400 whitespace-nowrap">{ valOrDash(it.Unit) }</td>
+								<td class="px-3 py-2 text-slate-600 dark:text-slate-400">{ valOrDash(it.Notes) }</td>
+								<td class="px-3 py-2 text-right print:hidden">
+									<button
+										type="button"
+										hx-post={ fmt.Sprintf("%s/bom-items/%d/delete", articlePath(a.BancoArt), it.ID) }
+										hx-target="#article-bom-items-section"
+										hx-swap="innerHTML"
+										class="rounded border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[11px] font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
+									>
+										Ta bort
+									</button>
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+		<!-- Inline HTMX quick-add BOM item -->
+		<form
+			hx-post={ articlePath(a.BancoArt) + "/bom-items" }
+			hx-target="#article-bom-items-section"
+			hx-swap="innerHTML"
+			class="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs print:hidden"
+		>
+			<div class="sm:col-span-2">
+				<select name="item_type" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5">
+					<option value="ingredient">Ingrediens</option>
+					<option value="packaging">Förpackning</option>
+					<option value="other">Övrigt</option>
+				</select>
+			</div>
+			<div class="sm:col-span-2">
+				<input type="text" name="code" placeholder="Kod / Art.nr" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 font-mono"/>
+			</div>
+			<div class="sm:col-span-3">
+				<input type="text" name="name" required placeholder="Namn (t.ex. Arom Apelsin)" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5"/>
+			</div>
+			<div class="sm:col-span-1">
+				<input type="text" name="quantity" placeholder="Mängd" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono"/>
+			</div>
+			<div class="sm:col-span-1">
+				<input type="text" name="unit" placeholder="kg / L" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5"/>
+			</div>
+			<div class="sm:col-span-2">
+				<input type="text" name="notes" placeholder="Notering" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5"/>
+			</div>
+			<div class="sm:col-span-1">
+				<button type="submit" class="w-full rounded-lg bg-slate-900 dark:bg-slate-100 py-1.5 font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white">
+					Lägg till
+				</button>
+			</div>
+		</form>
+	</section>
+}
+
+// =============================================================================
+// 4. CREATE / EDIT / CLONE ARTICLE FORM
+// =============================================================================
+
+templ ArticleFormPage(data ArticleFormData) {
+	@Layout(data.Title, "articles") {
+		{{ a := data.Article }}
+		{{ formAction := "/articles" }}
+		if data.Mode == "update" {
+			{{ formAction = articlePath(a.BancoArt) + "/update" }}
+		}
+		<div
+			class="space-y-5"
+			x-data={ articleFormAlpineData(a) }
+		>
+			<div class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+				<div>
+					<h1 class="text-lg font-bold text-slate-900 dark:text-slate-100">{ data.Title }</h1>
+					<p class="text-xs text-slate-500 dark:text-slate-400">
+						Sparar i PostgreSQL med automatisk ändringslogg och realtidssynk. Påverkar aldrig historiska batchers frysta BOM-snapshot.
+					</p>
+				</div>
+				<a
+					href={ templ.SafeURL(cancelArticleFormURL(data)) }
+					class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+				>
+					Avbryt
+				</a>
+			</div>
+
+			if data.ErrorMessage != "" {
+				<div class="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 px-4 py-3 text-sm font-semibold text-red-800 dark:text-red-300">
+					{ data.ErrorMessage }
+				</div>
+			}
+
+			<form method="POST" action={ templ.SafeURL(formAction) } class="space-y-5">
+				if data.SourceArt != "" {
+					<input type="hidden" name="source_art" value={ data.SourceArt }/>
+				}
+
+				<!-- Section 1: Data för märkning -->
+				<section class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 space-y-4">
+					<h2 class="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">1. Data för märkning</h2>
+					<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Artnr (Banco_Art) *</label>
+							<input
+								type="text"
+								name="banco_art"
+								required
+								maxlength="30"
+								readonly?={ data.Mode == "update" }
+								value={ a.BancoArt }
+								placeholder="t.ex. 27889"
+								class={ readonlyInputClass(data.Mode == "update") + " font-mono" }
+							/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Kunds artnr</label>
+							<input type="text" name="customer_art" maxlength="30" value={ a.CustomerArt } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm font-mono"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Märke (Brand)</label>
+							<input type="text" name="brand" list="art-brands-list" value={ a.Brand } placeholder="Välj eller skriv nytt märke" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Status</label>
+							<select name="status" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm">
+								for _, st := range production.ValidArticleStatuses {
+									<option value={ st } selected?={ a.Status == st }>{ st }</option>
+								}
+							</select>
+						</div>
+
+						<div class="sm:col-span-2">
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Benämning (Name) *</label>
+							<input type="text" name="name" required maxlength="255" value={ a.Name } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+						</div>
+						<div class="sm:col-span-2">
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Kundens benämning (för etikett)</label>
+							<input type="text" name="name_print" value={ a.NamePrint } placeholder="Lämnas tom för samma som benämning" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+						</div>
+
+						<div class="sm:col-span-2 space-y-1">
+							<input type="hidden" name="gtin" :value="gtin"/>
+							<sub-barcode-scanner
+								label="EAN (Streckkod Burk – 13 siffror)"
+								placeholder="0000000000000"
+								value={ a.GTIN }
+								@value-change="gtin = ($event.detail && $event.detail.value) || ''"
+							></sub-barcode-scanner>
+							<div x-show="gtin && gtin !== '0000000000000'" x-cloak class="text-xs font-semibold">
+								<span x-show="validEan13(gtin)" class="text-emerald-700 dark:text-emerald-400">Giltig EAN-13 checksiffra</span>
+								<span x-show="!validEan13(gtin)" class="text-red-700 dark:text-red-400">Ogiltig EAN-13 (måste vara 13 siffror med giltig checksiffra)</span>
+							</div>
+						</div>
+
+						<div class="sm:col-span-2 space-y-1">
+							<input type="hidden" name="gtin_dfp" :value="gtinDfp"/>
+							<sub-barcode-scanner
+								label="Kartongens streckkod (GTIN DFP – 13/14 siffror)"
+								placeholder="Skanna eller skriv kartong-GTIN..."
+								value={ a.GTINDfp }
+								@value-change="gtinDfp = ($event.detail && $event.detail.value) || ''"
+							></sub-barcode-scanner>
+							<div x-show="gtinDfp && gtinDfp !== '0000000000000' && gtinDfp !== '00000000000000'" x-cloak class="text-xs font-semibold">
+								<span x-show="validGtin13Or14(gtinDfp)" class="text-emerald-700 dark:text-emerald-400">Giltig GTIN-13/14 checksiffra</span>
+								<span x-show="!validGtin13Or14(gtinDfp)" class="text-red-700 dark:text-red-400">Ogiltig GTIN-13/14 checksiffra</span>
+							</div>
+						</div>
+
+						<div class="sm:col-span-2 space-y-1">
+							<input type="hidden" name="gtin_pallet" :value="gtinPallet"/>
+							<sub-barcode-scanner
+								label="Streckkod Pall (GTIN Pall – 13/14 siffror)"
+								placeholder="Skanna eller skriv pall-GTIN..."
+								value={ a.GTINPallet }
+								@value-change="gtinPallet = ($event.detail && $event.detail.value) || ''"
+							></sub-barcode-scanner>
+							<div x-show="gtinPallet && gtinPallet !== '0' && gtinPallet !== '0000000000000' && gtinPallet !== '00000000000000'" x-cloak class="text-xs font-semibold">
+								<span x-show="validGtin13Or14(gtinPallet)" class="text-emerald-700 dark:text-emerald-400">Giltig GTIN-13/14 checksiffra</span>
+								<span x-show="!validGtin13Or14(gtinPallet)" class="text-red-700 dark:text-red-400">Ogiltig GTIN-13/14 checksiffra</span>
+							</div>
+						</div>
+						<div>
+							<label class="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+								<span>Bäst före (+dagar)</span>
+								<span class="font-mono text-sky-700 dark:text-sky-400" x-text="calcBBF()"></span>
+							</label>
+							<input type="number" name="bb_days" min="1" x-model.number="bbDays" value={ strconv.Itoa(a.BBDays) } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm font-mono"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Batch-prefix (om annat än artnr)</label>
+							<input type="text" name="batch_prefix" value={ a.BatchPrefix } placeholder="Samma som artnr" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm font-mono"/>
+						</div>
+						<div class="sm:col-span-2">
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Receptfil (Drive ID / filnamn)</label>
+							<input type="text" name="recipe_file" value={ a.RecipeFile } placeholder="Google Drive File ID eller filnamn" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm font-mono"/>
+						</div>
+						<div class="sm:col-span-2 lg:col-span-4">
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Anteckningar</label>
+							<textarea name="notes" rows="2" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm">{ a.Notes }</textarea>
+						</div>
+					</div>
+				</section>
+
+				<!-- Section 2: Förpackningsinformation & Linjekompatibilitet -->
+				<section class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 space-y-4">
+					<h2 class="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">2. Förpackningsinformation &amp; Linjer</h2>
+					<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Produkttyp (Material)</label>
+							<select name="product_type" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm">
+								<option value="ALU" selected?={ a.ProductType != "PET" }>ALU</option>
+								<option value="PET" selected?={ a.ProductType == "PET" }>PET</option>
+							</select>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Kompatibla linjer</label>
+							<div class="flex items-center gap-3 py-2">
+								for _, ln := range production.ValidLines {
+									<label class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+										<input type="checkbox" name="compatible_lines" value={ ln } checked?={ hasLine(a.CompatibleLines, ln) } class="rounded border-slate-300 dark:border-slate-600 text-slate-900 dark:bg-slate-950"/>
+										<span class="font-mono">{ ln }</span>
+									</label>
+								}
+							</div>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Produktstorlek (ml)</label>
+							<input type="text" inputmode="decimal" name="product_size_ml" value={ firstOrDefault(a.ProductSizeML, "330") } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm font-mono"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Burktyp</label>
+							<input type="text" name="can_type" list="art-cans-list" value={ a.CanType } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Locktyp</label>
+							<input type="text" name="lid_type" list="art-lids-list" value={ a.LidType } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Etiketteras (Has_Can_Label)</label>
+							<label class="inline-flex items-center gap-2 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+								<input type="checkbox" name="has_can_label" value="1" x-model="hasCanLabel" checked?={ a.HasCanLabel } class="rounded border-slate-300 dark:border-slate-600 text-slate-900 dark:bg-slate-950"/>
+								Ja – burken etiketteras
+							</label>
+						</div>
+						<div class="sm:col-span-2">
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1" x-text="hasCanLabel ? 'Burketikett Benämning/Artnr' : 'Burk med tryck Benämning/Artnr'"></label>
+							<input type="text" name="can_label_name" value={ a.CanLabelName } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Kartongtyp (DFP_Tray)</label>
+							<input type="text" name="dfp_tray" list="art-trays-list" value={ a.DFPTray } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Enheter per tråg (DFP_Size)</label>
+							<input type="number" name="dfp_size" min="0" list="art-dfpsize-list" x-model.number="dfpSize" value={ intInputVal(a.DFPSize) } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm font-mono"/>
+						</div>
+						<div>
+							<label class="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+								<span>Tråg per pall</span>
+								<span class="font-mono text-sky-700 dark:text-sky-400" x-text="unitsPerPallet()"></span>
+							</label>
+							<input type="number" name="dfps_per_pallet" min="0" x-model.number="dfpsPerPallet" value={ intInputVal(a.DFPsPerPallet) } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm font-mono"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Palltyp</label>
+							<select name="pallet_type" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm">
+								<option value="EUR" selected?={ a.PalletType != "CHEP" }>EUR</option>
+								<option value="CHEP" selected?={ a.PalletType == "CHEP" }>CHEP</option>
+							</select>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Logotypbild (NiceLabel)</label>
+							<input type="text" name="logotype_image" value={ a.LogotypeImage } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+						</div>
+						<div>
+							<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Redigerad av (Signatur / e-post)</label>
+							<input type="text" name="editor" value={ a.Editor } placeholder="t.ex. ditt namn" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+						</div>
+					</div>
+				</section>
+
+				<!-- Section 3: Fyllningsinformation, Toleranser & Maskininställningar -->
+				<section class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 space-y-4">
+					<h2 class="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">3. Fyllningsinformation &amp; Kvalitetsspecifikationer</h2>
+					<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-sm">
+						<!-- Brix -->
+						<div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3.5 space-y-2">
+							<div class="text-xs font-bold text-slate-800 dark:text-slate-200">Brix (standard ±0.4)</div>
+							<div class="grid grid-cols-3 gap-2">
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Riktvärde</label>
+									<input type="text" inputmode="decimal" name="brix_nominal" value={ a.BrixNominal } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono text-xs"/>
+								</div>
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Min (valfri)</label>
+									<input type="text" inputmode="decimal" name="brix_min" value={ optFloatStr(a.QualitySpecs.BrixMin) } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono text-xs"/>
+								</div>
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Max (valfri)</label>
+									<input type="text" inputmode="decimal" name="brix_max" value={ optFloatStr(a.QualitySpecs.BrixMax) } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono text-xs"/>
+								</div>
+							</div>
+						</div>
+
+						<!-- CO2 -->
+						<div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3.5 space-y-2">
+							<div class="text-xs font-bold text-slate-800 dark:text-slate-200">CO2 g/l (standard ±0.3)</div>
+							<div class="grid grid-cols-3 gap-2">
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Riktvärde</label>
+									<input type="text" inputmode="decimal" name="co2_nominal" value={ a.CO2Nominal } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono text-xs"/>
+								</div>
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Min (valfri)</label>
+									<input type="text" inputmode="decimal" name="co2_min" value={ optFloatStr(a.QualitySpecs.CO2Min) } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono text-xs"/>
+								</div>
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Max (valfri)</label>
+									<input type="text" inputmode="decimal" name="co2_max" value={ optFloatStr(a.QualitySpecs.CO2Max) } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono text-xs"/>
+								</div>
+							</div>
+						</div>
+
+						<!-- Pasteur -->
+						<div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3.5 space-y-2">
+							<div class="text-xs font-bold text-slate-800 dark:text-slate-200">Pastörtemp °C (t.ex. 72-74 eller 72.0)</div>
+							<div class="grid grid-cols-3 gap-2">
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Riktvärde</label>
+									<input type="text" name="pasteur_temp" maxlength="20" value={ firstOrDefault(a.PasteurTemp, "72.0") } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono text-xs"/>
+								</div>
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Min (valfri)</label>
+									<input type="text" inputmode="decimal" name="pasteur_min" value={ optFloatStr(a.QualitySpecs.PasteurMin) } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono text-xs"/>
+								</div>
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Max (valfri)</label>
+									<input type="text" inputmode="decimal" name="pasteur_max" value={ optFloatStr(a.QualitySpecs.PasteurMax) } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono text-xs"/>
+								</div>
+							</div>
+						</div>
+
+						<!-- pH -->
+						<div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3.5 space-y-2">
+							<div class="text-xs font-bold text-slate-800 dark:text-slate-200">pH-toleranser (valfritt)</div>
+							<div class="grid grid-cols-3 gap-2">
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Riktvärde</label>
+									<input type="text" inputmode="decimal" name="ph_target" value={ optFloatStr(a.QualitySpecs.PHTarget) } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono text-xs"/>
+								</div>
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Min</label>
+									<input type="text" inputmode="decimal" name="ph_min" value={ optFloatStr(a.QualitySpecs.PHMin) } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono text-xs"/>
+								</div>
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Max</label>
+									<input type="text" inputmode="decimal" name="ph_max" value={ optFloatStr(a.QualitySpecs.PHMax) } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono text-xs"/>
+								</div>
+							</div>
+						</div>
+
+						<!-- Fill height -->
+						<div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3.5 space-y-2 lg:col-span-2">
+							<div class="text-xs font-bold text-slate-800 dark:text-slate-200">Fyllhöjd / Fyllnadsvikt (valfritt)</div>
+							<div class="grid grid-cols-4 gap-2">
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Riktvärde</label>
+									<input type="text" inputmode="decimal" name="fill_height_target" value={ optFloatStr(a.QualitySpecs.FillHeightTarget) } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono text-xs"/>
+								</div>
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Min</label>
+									<input type="text" inputmode="decimal" name="fill_height_min" value={ optFloatStr(a.QualitySpecs.FillHeightMin) } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono text-xs"/>
+								</div>
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Max</label>
+									<input type="text" inputmode="decimal" name="fill_height_max" value={ optFloatStr(a.QualitySpecs.FillHeightMax) } class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono text-xs"/>
+								</div>
+								<div>
+									<label class="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">Enhet</label>
+									<input type="text" name="fill_height_unit" value={ firstOrDefault(a.QualitySpecs.FillHeightUnit, "mm") } placeholder="mm / g" class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 text-xs"/>
+								</div>
+							</div>
+						</div>
+					</div>
+
+					<!-- Line machine settings -->
+					<div class="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+						<div>
+							<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Kolsyra B01 (L1)</label>
+							<input type="text" inputmode="decimal" name="co2_setting_l1" value={ a.L1CO2 } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 font-mono"/>
+						</div>
+						<div>
+							<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Mixer B01 (L1)</label>
+							<input type="text" inputmode="decimal" name="mixer_setting_l1" value={ a.L1Mixer } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 font-mono"/>
+						</div>
+						<div>
+							<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Kolsyra B02 (L2)</label>
+							<input type="text" inputmode="decimal" name="co2_setting_l2" value={ a.L2CO2 } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 font-mono"/>
+						</div>
+						<div>
+							<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Mixer B02 (L2)</label>
+							<input type="text" inputmode="decimal" name="mixer_setting_l2" value={ a.L2Mixer } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 font-mono"/>
+						</div>
+						<div>
+							<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Vattenpump B02 (L2)</label>
+							<input type="text" inputmode="decimal" name="mixer_water_setting_l2" value={ a.L2Water } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 font-mono"/>
+						</div>
+					</div>
+				</section>
+
+				<!-- Section 4: Receptkomponenter & Extra BOM (Alpine dynamic rows) -->
+				<section class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 space-y-3">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<div>
+							<h2 class="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">4. Receptkomponenter &amp; Extra BOM</h2>
+							<p class="text-xs text-slate-500 dark:text-slate-400">Ingredienser, aromer, koncentrat eller specialförpackning som fryses in vid batchstart.</p>
+						</div>
+						<button type="button" @click="addBomItem()" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">
+							+ Lägg till rad
+						</button>
+					</div>
+
+					<template x-if="bomItems.length === 0">
+						<div class="rounded-lg border border-dashed border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 p-4 text-center text-xs text-slate-500 dark:text-slate-400">
+							Inga receptrader tillagda. Klicka på "+ Lägg till rad" vid behov.
+						</div>
+					</template>
+
+					<div class="space-y-2">
+						<template x-for="(item, idx) in bomItems" :key="idx">
+							<div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-2.5 text-xs">
+								<div class="sm:col-span-2">
+									<select name="bom_type" x-model="item.item_type" class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5">
+										<option value="ingredient">Ingrediens</option>
+										<option value="packaging">Förpackning</option>
+										<option value="other">Övrigt</option>
+									</select>
+								</div>
+								<div class="sm:col-span-2">
+									<input type="text" name="bom_code" x-model="item.code" placeholder="Kod / Art.nr" class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono"/>
+								</div>
+								<div class="sm:col-span-3">
+									<input type="text" name="bom_name" x-model="item.name" placeholder="Namn *" class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5"/>
+								</div>
+								<div class="sm:col-span-1">
+									<input type="text" name="bom_qty" x-model="item.quantity" placeholder="Mängd" class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5 font-mono"/>
+								</div>
+								<div class="sm:col-span-1">
+									<input type="text" name="bom_unit" x-model="item.unit" placeholder="Enhet" class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5"/>
+								</div>
+								<div class="sm:col-span-2">
+									<input type="text" name="bom_notes" x-model="item.notes" placeholder="Notering" class="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1.5"/>
+								</div>
+								<div class="sm:col-span-1 text-right">
+									<button type="button" @click="removeBomItem(idx)" class="rounded border border-red-200 dark:border-red-800/70 bg-white dark:bg-slate-900 px-2 py-1.5 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 font-semibold">
+										Ta bort
+									</button>
+								</div>
+							</div>
+						</template>
+					</div>
+				</section>
+
+				<!-- Submit bar -->
+				<div class="flex items-center justify-end gap-3">
+					<a href={ templ.SafeURL(cancelArticleFormURL(data)) } class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">
+						Avbryt
+					</a>
+					<button
+						type="submit"
+						:disabled="!validEan13(gtin) || !validGtin13Or14(gtinDfp) || !validGtin13Or14(gtinPallet)"
+						class="rounded-lg bg-slate-900 dark:bg-slate-100 px-5 py-2 text-sm font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white disabled:opacity-50 disabled:cursor-not-allowed"
+					>
+						Spara artikel
+					</button>
+				</div>
+
+				<!-- Autocomplete Datalists -->
+				<datalist id="art-brands-list">
+					for _, b := range data.Brands {
+						<option value={ b }></option>
+					}
+				</datalist>
+				<datalist id="art-cans-list">
+					for _, c := range data.CanOptions {
+						<option value={ c }></option>
+					}
+				</datalist>
+				<datalist id="art-lids-list">
+					for _, l := range data.Lids {
+						<option value={ l }></option>
+					}
+				</datalist>
+				<datalist id="art-trays-list">
+					for _, t := range data.DFPTrays {
+						<option value={ t }></option>
+					}
+				</datalist>
+				<datalist id="art-dfpsize-list">
+					for _, s := range data.DFPSizes {
+						<option value={ strconv.Itoa(s) }></option>
+					}
+				</datalist>
+			</form>
+		</div>
+	}
+}
+
+// =============================================================================
+// 5. SHARED SUB-COMPONENTS & HELPERS
+// =============================================================================
+
+templ AiRecipeImportPlaceholderModal() {
+	<div x-show="aiModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4 print:hidden" @click.self="aiModalOpen = false">
+		<div class="w-full max-w-md rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+			<div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between">
+				<h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">AI-receptimport (Gemini)</h3>
+				<button type="button" @click="aiModalOpen = false" class="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 font-bold text-lg px-2">×</button>
+			</div>
+			<div class="p-5 space-y-3 text-sm text-slate-700 dark:text-slate-300">
+				<div class="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 px-3.5 py-2.5 text-xs text-amber-950 dark:text-amber-200">
+					<strong>Ej aktiverad ännu:</strong> Gemini-klienten är inte konfigurerad i <code class="font-mono">substrum-pg</code> ännu.
+				</div>
+				<p class="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+					När Gemini-integrationen aktiveras kan PDF-tapprecept laddas upp eller tas emot via <code class="font-mono">/data/storage/ai-inbox</code> för att automatiskt föreslå artikeldata, BOM, GTIN och kvalitetstoleranser som artikelutkast (status <strong>Utkast</strong>) för granskning.
+				</p>
+				<div class="flex justify-end gap-2 pt-2">
+					<a href="/articles/new" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">
+						Skapa manuellt
+					</a>
+					<button type="button" @click="aiModalOpen = false" class="rounded-lg bg-slate-900 dark:bg-slate-100 px-4 py-1.5 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white">
+						Stäng
+					</button>
+				</div>
+			</div>
+		</div>
+	</div>
+}
+
+templ articleStatusIcon(status string) {
+	if status == "Godkänd" {
+		<svg class="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+			<circle cx="12" cy="12" r="10"></circle>
+			<path d="m9 12 2 2 4-4"></path>
+		</svg>
+	} else if status == "Granskad" {
+		<svg class="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+			<path d="M9 11l3 3L22 4"></path>
+			<path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+		</svg>
+	} else {
+		<svg class="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+			<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path>
+			<circle cx="12" cy="12" r="3"></circle>
+		</svg>
+	}
+}
+
+templ kvBox(label string, value string, mono bool, highlight bool) {
+	<div class={ kvBoxClass(highlight) }>
+		<div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">{ label }</div>
+		<div class={ kvValClass(mono) }>{ value }</div>
+	</div>
+}
+
+templ specBox(label string, target string, hint string) {
+	<div class="rounded-lg border border-sky-200 dark:border-sky-800/70 bg-sky-50/60 dark:bg-sky-950/40 print:bg-sky-50 px-3 py-2.5">
+		<div class="text-[11px] font-semibold text-slate-600 dark:text-slate-400">{ label }</div>
+		<div class="font-mono text-base font-bold text-slate-900 dark:text-slate-100 print:text-slate-900">{ valOrDash(target) }</div>
+		if hint != "" {
+			<div class="font-mono text-[11px] text-slate-600 dark:text-slate-400">{ hint }</div>
+		}
+	</div>
+}
+
+func cardContainerClass(active bool) string {
+	base := "bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 hover:border-slate-400 dark:hover:border-slate-600 transition flex flex-col"
+	if !active {
+		return base + " opacity-65 bg-slate-50 dark:bg-slate-900/60"
+	}
+	return base
+}
+
+func tableRowClass(active bool) string {
+	if !active {
+		return "hover:bg-slate-50 dark:hover:bg-slate-800/50 opacity-65 bg-slate-50/50 dark:bg-slate-900/50"
+	}
+	return "hover:bg-slate-50 dark:hover:bg-slate-800/50"
+}
+
+func archiveButtonClass(active bool) string {
+	if active {
+		return "inline-flex items-center rounded-lg border border-red-200 dark:border-red-800/70 bg-red-50 dark:bg-red-950/50 px-3 py-2 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/50"
+	}
+	return "inline-flex items-center rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 px-3 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
+}
+
+func archiveActionTitle(active bool) string {
+	if active {
+		return "Arkivera artikel"
+	}
+	return "Återställ artikel"
+}
+
+func kvBoxClass(highlight bool) string {
+	if highlight {
+		return "rounded-lg border border-sky-200 dark:border-sky-800/70 bg-sky-50/60 dark:bg-sky-950/40 print:bg-sky-50 px-3 py-2"
+	}
+	return "rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/50 print:bg-slate-50 px-3 py-2"
+}
+
+func kvValClass(mono bool) string {
+	if mono {
+		return "font-mono text-sm font-semibold text-slate-900 dark:text-slate-100 print:text-slate-900 break-words mt-0.5"
+	}
+	return "text-sm font-semibold text-slate-900 dark:text-slate-100 print:text-slate-900 break-words mt-0.5"
+}
+
+func readonlyInputClass(readonly bool) string {
+	if readonly {
+		return "w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3 py-2 text-sm text-slate-600 dark:text-slate-400 cursor-not-allowed"
+	}
+	return "w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"
+}
+
+func firstOrDefault(v, fallback string) string {
+	if strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	return v
+}
+
+func suffixIfSet(v, suffix string) string {
+	if strings.TrimSpace(v) == "" {
+		return "–"
+	}
+	return v + suffix
+}
+
+func boolLabelSV(b bool) string {
+	if b {
+		return "Ja"
+	}
+	return "Nej"
+}
+
+func canLabelHeading(hasLabel bool) string {
+	if hasLabel {
+		return "Burketikett Benämning/Artnr"
+	}
+	return "Burk med tryck Benämning/Artnr"
+}
+
+func unitsPerPalletLabel(n int) string {
+	if n <= 0 {
+		return "–"
+	}
+	return formatIntSV(n) + " st"
+}
+
+func intInputVal(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+func cancelArticleFormURL(data ArticleFormData) string {
+	if data.Mode == "update" && data.Article.BancoArt != "" {
+		return articlePath(data.Article.BancoArt)
+	}
+	if data.Mode == "clone" && data.SourceArt != "" {
+		return articlePath(data.SourceArt)
+	}
+	return "/"
+}

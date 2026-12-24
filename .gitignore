@@ -1,0 +1,9 @@
+@"
+.env
+caddy-root.crt
+*.exe
+bin/
+tmp/
+node_modules/
+.DS_Store
+"@ | Out-File -Encoding utf8 .gitignore

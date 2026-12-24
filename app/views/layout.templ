@@ -1,0 +1,507 @@
+package views
+
+func navLinkClass(active bool) string {
+	if active {
+		return "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
+	}
+	return "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-800"
+}
+
+func mobileNavLinkClass(active bool) string {
+	if active {
+		return "flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
+	}
+	return "flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-800"
+}
+
+func activeNavLabel(activeNav string) string {
+	switch activeNav {
+	case "articles":
+		return "Artiklar"
+	case "planning":
+		return "Planering"
+	case "batches":
+		return "Batchlogg"
+	case "staff":
+		return "Schema"
+	default:
+		return ""
+	}
+}
+
+templ Layout(title string, activeNav string) {
+	@LayoutWithContext(title, activeNav, "", nil) {
+		{ children... }
+	}
+}
+
+templ LayoutWithContext(title string, activeNav string, contextLabel string, contextMenu templ.Component) {
+	<!DOCTYPE html>
+	<html lang="sv">
+		<head>
+			<meta charset="UTF-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+			<title>{ title } — Substrum</title>
+			<link rel="manifest" href="/manifest.json"/>
+			<meta name="theme-color" content="#0f172a"/>
+			<meta name="mobile-web-app-capable" content="yes"/>
+			<meta name="apple-mobile-web-app-capable" content="yes"/>
+			<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+			<meta name="apple-mobile-web-app-title" content="Substrum"/>
+			<link rel="icon" type="image/svg+xml" href="/static/icons/icon.svg"/>
+			<link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png"/>
+			<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png"/>
+			<script>
+				(function () {
+					var STORAGE_KEY = 'substrum_theme';
+					var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+
+					function getStored() {
+						try {
+							var v = window.localStorage.getItem(STORAGE_KEY);
+							return v === 'dark' || v === 'light' ? v : null;
+						} catch (_) {
+							return null;
+						}
+					}
+
+					function resolveDark(pref) {
+						if (pref === 'dark') return true;
+						if (pref === 'light') return false;
+						return Boolean(mq && mq.matches);
+					}
+
+					function applyTheme(dark) {
+						var root = document.documentElement;
+						root.classList.toggle('dark', dark);
+						root.style.colorScheme = dark ? 'dark' : 'light';
+						var meta = document.querySelector('meta[name="theme-color"]');
+						if (meta) {
+							meta.setAttribute('content', dark ? '#020617' : '#0f172a');
+						}
+						document.querySelectorAll('[data-theme-toggle]').forEach(function (btn) {
+							btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+							btn.setAttribute('aria-label', dark ? 'Byt till ljust läge' : 'Byt till mörkt läge');
+							btn.setAttribute('title', dark ? 'Byt till ljust läge' : 'Byt till mörkt läge');
+						});
+					}
+
+					applyTheme(resolveDark(getStored()));
+
+					if (mq) {
+						var onSystemChange = function () {
+							if (!getStored()) {
+								applyTheme(mq.matches);
+							}
+						};
+						if (typeof mq.addEventListener === 'function') {
+							mq.addEventListener('change', onSystemChange);
+						} else if (typeof mq.addListener === 'function') {
+							mq.addListener(onSystemChange);
+						}
+					}
+
+					window.SubstrumTheme = {
+						isDark: function () {
+							return document.documentElement.classList.contains('dark');
+						},
+						set: function (mode) {
+							try {
+								if (mode === 'dark' || mode === 'light') {
+									window.localStorage.setItem(STORAGE_KEY, mode);
+								} else {
+									window.localStorage.removeItem(STORAGE_KEY);
+								}
+							} catch (_) {}
+							applyTheme(resolveDark(mode === 'dark' || mode === 'light' ? mode : null));
+						},
+						toggle: function () {
+							this.set(this.isDark() ? 'light' : 'dark');
+						}
+					};
+
+					document.addEventListener('DOMContentLoaded', function () {
+						applyTheme(resolveDark(getStored()));
+					});
+				})();
+			</script>
+			<script src="https://cdn.tailwindcss.com"></script>
+			<script>
+				tailwind.config = {
+					darkMode: 'class'
+				};
+			</script>
+			<script src="https://unpkg.com/htmx.org@2.0.4"></script>
+			<script src="https://unpkg.com/htmx-ext-sse@2.2.2/sse.js"></script>
+			<script src="/static/js/sortable.min.js"></script>
+			<script defer src="/static/js/offline-queue.js"></script>
+			<script defer src="https://unpkg.com/alpinejs@3.14.8/dist/cdn.min.js"></script>
+			<script type="module" src="/static/js/components.js"></script>
+			<style>
+				:root {
+					--text-primary: #334155;
+					--text-secondary: #475569;
+					--bg-subtle: #f1f5f9;
+					--border-color: #cbd5e1;
+					--brand-primary: #0284c7;
+					--sub-surface: #ffffff;
+					--sub-input-bg: #ffffff;
+					--sub-input-text: #0f172a;
+					--sub-border-dashed: #94a3b8;
+					--sub-divider: #e2e8f0;
+					--sub-muted: #64748b;
+					--sub-chip-bg: #e2e8f0;
+					--sub-btn-bg: #0f172a;
+					--sub-btn-text: #ffffff;
+					--sub-valid-border: #16a34a;
+					--sub-valid-bg: #f0fdf4;
+					--sub-invalid-border: #dc2626;
+					--sub-invalid-bg: #fef2f2;
+					--sub-ok-text: #15803d;
+					--sub-err-text: #b91c1c;
+					--sub-warn-bg: #fef3c7;
+					--sub-warn-text: #92400e;
+					--sub-warn-border: #fcd34d;
+					--sub-sig-filter: none;
+				}
+				html.dark {
+					--text-primary: #e2e8f0;
+					--text-secondary: #cbd5e1;
+					--bg-subtle: #1e293b;
+					--border-color: #334155;
+					--brand-primary: #38bdf8;
+					--sub-surface: #0f172a;
+					--sub-input-bg: #020617;
+					--sub-input-text: #f8fafc;
+					--sub-border-dashed: #475569;
+					--sub-divider: #334155;
+					--sub-muted: #94a3b8;
+					--sub-chip-bg: #1e293b;
+					--sub-btn-bg: #f1f5f9;
+					--sub-btn-text: #0f172a;
+					--sub-valid-border: #22c55e;
+					--sub-valid-bg: #052e16;
+					--sub-invalid-border: #ef4444;
+					--sub-invalid-bg: #450a0a;
+					--sub-ok-text: #4ade80;
+					--sub-err-text: #f87171;
+					--sub-warn-bg: #451a03;
+					--sub-warn-text: #fde68a;
+					--sub-warn-border: #b45309;
+					--sub-sig-filter: invert(0.92);
+				}
+				html.dark body {
+					background-color: #020617;
+					color: #f1f5f9;
+				}
+				[x-cloak] {
+					display: none !important;
+				}
+				@page {
+					size: A4 landscape;
+					margin: 10mm;
+				}
+				@page kva-sheet {
+					size: A4 landscape;
+					margin: 22mm 12mm 10mm 12mm;
+				}
+				.kva-page {
+					page: kva-sheet;
+					color-scheme: light;
+				}
+				.kva-page input,
+				.kva-page select {
+					color-scheme: light;
+				}
+				@media print {
+					html, html.dark, body {
+						color-scheme: light !important;
+						background: #ffffff !important;
+						color: #0f172a !important;
+						min-height: 0 !important;
+						height: auto !important;
+						margin: 0 !important;
+						padding: 0 !important;
+						-webkit-print-color-adjust: exact;
+						print-color-adjust: exact;
+					}
+					.kva-page {
+						width: 100% !important;
+						max-width: none !important;
+						min-height: 0 !important;
+						height: auto !important;
+						padding: 0 !important;
+						margin: 0 !important;
+						border: 0 !important;
+						box-shadow: none !important;
+					}
+					input[type="time"]::-webkit-calendar-picker-indicator,
+					input[type="date"]::-webkit-calendar-picker-indicator,
+					input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+					input[type="number"]::-webkit-inner-spin-button,
+					input[type="number"]::-webkit-outer-spin-button {
+						display: none !important;
+						-webkit-appearance: none !important;
+					}
+					input[type="number"] {
+						-moz-appearance: textfield !important;
+						appearance: textfield !important;
+					}
+					select {
+						-webkit-appearance: none !important;
+						-moz-appearance: none !important;
+						appearance: none !important;
+						background-image: none !important;
+					}
+					input::placeholder,
+					textarea::placeholder {
+						color: transparent !important;
+					}
+				}
+			</style>
+		</head>
+		<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen transition-colors">
+			<header
+				class="sticky top-0 z-40 bg-white border-b border-slate-200 dark:bg-slate-900 dark:border-slate-800 print:hidden"
+				x-data="{ menuOpen: false, infoOpen: false }"
+				@keydown.escape.window="menuOpen = false; infoOpen = false"
+				@click.outside="menuOpen = false; infoOpen = false"
+			>
+				<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
+					<div class="flex items-center gap-2 min-w-0">
+						<a href="/" class="text-lg font-semibold tracking-tight text-slate-900 dark:text-white shrink-0">Substrum</a>
+						if contextMenu != nil && contextLabel != "" {
+							<button
+								type="button"
+								@click="if (window.innerWidth < 768) { menuOpen = !menuOpen; infoOpen = false; } else { infoOpen = !infoOpen; menuOpen = false; }"
+								class="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-slate-700 truncate"
+								title="Visa linje- och skiftmeny"
+							>
+								<span class="h-2 w-2 rounded-full bg-emerald-500 shrink-0"></span>
+								<span class="font-mono truncate">{ contextLabel }</span>
+								<svg class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+									<polyline points="6 9 12 15 18 9"></polyline>
+								</svg>
+							</button>
+						} else if activeNavLabel(activeNav) != "" {
+							<span class="md:hidden inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">
+								{ activeNavLabel(activeNav) }
+							</span>
+						}
+					</div>
+					<!-- Desktop Navigation -->
+					<nav class="hidden md:flex items-center gap-1.5" aria-label="Huvudmeny">
+						<a href="/" class={ navLinkClass(activeNav == "articles") }>Artiklar</a>
+						<a href="/planning" class={ navLinkClass(activeNav == "planning") }>Planering</a>
+						<a href="/batches" class={ navLinkClass(activeNav == "batches") }>Batchlogg</a>
+						<a href="/staff" class={ navLinkClass(activeNav == "staff") }>Schema</a>
+						if contextMenu != nil {
+							<button
+								type="button"
+								@click="infoOpen = !infoOpen"
+								:aria-expanded="infoOpen.toString()"
+								aria-controls="desktop-context-menu"
+								class="ml-1 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+								title="Linje, skift &amp; rapporter"
+							>
+								<svg class="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+									<circle cx="12" cy="12" r="10"></circle>
+									<path d="M12 16v-4M12 8h.01"></path>
+								</svg>
+								Skift &amp; Linje
+							</button>
+						}
+						<button
+							type="button"
+							data-pwa-install-btn
+							onclick="window.SubstrumPWA && window.SubstrumPWA.promptInstall()"
+							class="hidden ml-1 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold border border-teal-300 bg-teal-50 text-teal-900 hover:bg-teal-100 dark:border-teal-700 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-900/60"
+						>
+							<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+								<polyline points="7 10 12 15 17 10"></polyline>
+								<line x1="12" y1="15" x2="12" y2="3"></line>
+							</svg>
+							Installera app
+						</button>
+						<button
+							type="button"
+							data-theme-toggle
+							onclick="window.SubstrumTheme && window.SubstrumTheme.toggle()"
+							aria-label="Byt färgtema"
+							title="Byt färgtema"
+							class="ml-1 inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white focus:outline-none focus:ring-2 focus:ring-slate-400"
+						>
+							<svg class="w-4 h-4 block dark:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+							</svg>
+							<svg class="w-4 h-4 hidden dark:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<circle cx="12" cy="12" r="5"></circle>
+								<line x1="12" y1="1" x2="12" y2="3"></line>
+								<line x1="12" y1="21" x2="12" y2="23"></line>
+								<line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+								<line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+								<line x1="1" y1="12" x2="3" y2="12"></line>
+								<line x1="21" y1="12" x2="23" y2="12"></line>
+								<line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+								<line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+							</svg>
+						</button>
+					</nav>
+					<!-- Mobile Actions (Theme Toggle + Hamburger Button) -->
+					<div class="md:hidden flex items-center gap-1.5">
+						<button
+							type="button"
+							data-theme-toggle
+							onclick="window.SubstrumTheme && window.SubstrumTheme.toggle()"
+							aria-label="Byt färgtema"
+							title="Byt färgtema"
+							class="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-400"
+						>
+							<svg class="w-5 h-5 block dark:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+							</svg>
+							<svg class="w-5 h-5 hidden dark:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<circle cx="12" cy="12" r="5"></circle>
+								<line x1="12" y1="1" x2="12" y2="3"></line>
+								<line x1="12" y1="21" x2="12" y2="23"></line>
+								<line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+								<line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+								<line x1="1" y1="12" x2="3" y2="12"></line>
+								<line x1="21" y1="12" x2="23" y2="12"></line>
+								<line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+								<line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+							</svg>
+						</button>
+						<button
+							type="button"
+							@click="menuOpen = !menuOpen"
+							:aria-expanded="menuOpen.toString()"
+							aria-controls="mobile-nav-menu"
+							aria-label="Meny"
+							class="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-400"
+						>
+							<svg x-show="!menuOpen" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+								<line x1="3" y1="6" x2="21" y2="6"></line>
+								<line x1="3" y1="12" x2="21" y2="12"></line>
+								<line x1="3" y1="18" x2="21" y2="18"></line>
+							</svg>
+							<svg x-show="menuOpen" x-cloak class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+								<line x1="18" y1="6" x2="6" y2="18"></line>
+								<line x1="6" y1="6" x2="18" y2="18"></line>
+							</svg>
+						</button>
+					</div>
+				</div>
+				<!-- Desktop Info / Context Dropdown (e.g. Batchlogg Line & Shift controls) -->
+				if contextMenu != nil {
+					<div
+						id="desktop-context-menu"
+						x-show="infoOpen"
+						x-cloak
+						x-transition.opacity.duration.150ms
+						class="hidden md:block border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-lg"
+					>
+						<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
+							@contextMenu
+						</div>
+					</div>
+				}
+				<!-- Mobile Dropdown Menu -->
+				<nav
+					id="mobile-nav-menu"
+					x-show="menuOpen"
+					x-cloak
+					x-transition.opacity.duration.150ms
+					aria-label="Mobilmeny"
+					class="md:hidden border-t border-slate-200 bg-white shadow-lg dark:border-slate-800 dark:bg-slate-900 max-h-[82vh] overflow-y-auto"
+				>
+					<div class="max-w-7xl mx-auto px-4 py-3 space-y-3">
+						if contextMenu != nil {
+							<div class="pb-3 border-b border-slate-200 dark:border-slate-800">
+								@contextMenu
+							</div>
+						}
+						<div class="space-y-1">
+						<a href="/" @click="menuOpen = false" class={ mobileNavLinkClass(activeNav == "articles") }>
+							<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+								<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+								<line x1="7" y1="7" x2="7.01" y2="7"></line>
+							</svg>
+							Artiklar
+						</a>
+						<a href="/planning" @click="menuOpen = false" class={ mobileNavLinkClass(activeNav == "planning") }>
+							<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+								<line x1="8" y1="6" x2="21" y2="6"></line>
+								<line x1="8" y1="12" x2="21" y2="12"></line>
+								<line x1="8" y1="18" x2="21" y2="18"></line>
+								<line x1="3" y1="6" x2="3.01" y2="6"></line>
+								<line x1="3" y1="12" x2="3.01" y2="12"></line>
+								<line x1="3" y1="18" x2="3.01" y2="18"></line>
+							</svg>
+							Planering
+						</a>
+						<a href="/batches" @click="menuOpen = false" class={ mobileNavLinkClass(activeNav == "batches") }>
+							<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+								<path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"></path>
+								<rect x="9" y="3" width="6" height="4" rx="1"></rect>
+								<path d="M9 12h6M9 16h6"></path>
+							</svg>
+							Batchlogg
+						</a>
+						<a href="/staff" @click="menuOpen = false" class={ mobileNavLinkClass(activeNav == "staff") }>
+							<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+								<rect x="3" y="4" width="18" height="18" rx="2"></rect>
+								<line x1="16" y1="2" x2="16" y2="6"></line>
+								<line x1="8" y1="2" x2="8" y2="6"></line>
+								<line x1="3" y1="10" x2="21" y2="10"></line>
+							</svg>
+							Schema
+						</a>
+						<button
+							type="button"
+							data-pwa-install-btn
+							onclick="window.SubstrumPWA && window.SubstrumPWA.promptInstall()"
+							@click="menuOpen = false"
+							class="hidden w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-teal-900 bg-teal-50 border border-teal-200 hover:bg-teal-100 dark:text-teal-200 dark:bg-teal-950/60 dark:border-teal-800 dark:hover:bg-teal-900/60"
+						>
+							<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+								<polyline points="7 10 12 15 17 10"></polyline>
+								<line x1="12" y1="15" x2="12" y2="3"></line>
+							</svg>
+							Installera app på hemskärmen
+						</button>
+						</div>
+					</div>
+				</nav>
+			</header>
+			<!-- Pending Offline Sync Banner (Short Wi-Fi Drop Protection) -->
+			<div id="pwa-sync-banner" class="hidden border-b px-4 py-2 text-xs font-medium print:hidden">
+				<div class="max-w-7xl mx-auto flex items-center justify-between gap-3">
+					<div class="flex items-center gap-2 min-w-0">
+						<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+							<polyline points="23 4 23 10 17 10"></polyline>
+							<polyline points="1 20 1 14 7 14"></polyline>
+							<path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+						</svg>
+						<span id="pwa-sync-text" class="truncate"></span>
+					</div>
+					<button
+						id="pwa-sync-btn"
+						type="button"
+						onclick="window.SubstrumPWA && window.SubstrumPWA.flushQueue()"
+						class="hidden shrink-0 rounded-md bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+					>
+						Synka nu
+					</button>
+				</div>
+			</div>
+			<main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 print:max-w-none print:p-0 print:m-0">
+				{ children... }
+			</main>
+			<!-- Global modal mount for HTMX popups (e.g. BOM & Recept) -->
+			<div id="modal-root" class="print:hidden"></div>
+		</body>
+	</html>
+}
