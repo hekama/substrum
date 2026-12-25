@@ -1,0 +1,46 @@
+# Version control & editor artifacts
+.git
+.gitignore
+.github
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+
+# Secrets, local TLS certs & environment files
+.env
+.env.*
+caddy-root.crt
+*.crt
+*.key
+*.pem
+Caddyfile
+
+# Local dev Compose, migration dumps & runtime data
+docker-compose.yml
+docker-compose.*.yml
+app/Dockerfile.dev
+db/
+migrate/
+nodered/
+storage/
+docs/
+
+# Build outputs & binaries
+tmp/
+bin/
+out/
+dist/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Frontend build dependencies (compiled bundle lives in app/static/js/components.js)
+**/node_modules/
+app/web/
+
+# Repo docs
+*.md
