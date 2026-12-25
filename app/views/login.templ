@@ -1,0 +1,85 @@
+package views
+
+templ LoginPage(errMsg string, googleConfigured bool) {
+	<!DOCTYPE html>
+	<html lang="sv">
+		<head>
+			<meta charset="UTF-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+			<title>Logga in — Substrum</title>
+			<link rel="manifest" href="/manifest.json"/>
+			<meta name="theme-color" content="#0f172a"/>
+			<link rel="icon" type="image/svg+xml" href="/static/icons/icon.svg"/>
+			<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png"/>
+			<script>
+				(function () {
+					try {
+						var v = window.localStorage.getItem('substrum_theme');
+						var dark = v === 'dark' || (v !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+						document.documentElement.classList.toggle('dark', dark);
+						document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+					} catch (_) {}
+				})();
+			</script>
+			<script src="https://cdn.tailwindcss.com"></script>
+			<script>
+				tailwind.config = { darkMode: 'class' };
+			</script>
+		</head>
+		<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen flex items-center justify-center p-4">
+			<main class="w-full max-w-md">
+				<div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-lg p-7 sm:p-8 space-y-6">
+					<!-- Brand Mark & Heading -->
+					<div class="text-center space-y-2">
+						<div class="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-900 dark:bg-slate-800 border border-slate-800 dark:border-slate-700 shadow-sm">
+							<svg class="w-8 h-8 text-teal-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<rect x="6" y="4" width="12" height="17" rx="3"></rect>
+								<line x1="9" y1="2" x2="15" y2="2"></line>
+								<path d="M9.5 11.5c0-1 .9-1.8 2.5-1.8 1.5 0 2.4.6 2.5 1.5M9.5 14.2c.2 1 1.1 1.6 2.5 1.6 1.6 0 2.5-.7 2.5-1.7 0-1-.9-1.4-2.5-1.7-1.6-.3-2.5-.8-2.5-1.8"></path>
+							</svg>
+						</div>
+						<h1 class="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Substrum</h1>
+						<p class="text-sm text-slate-600 dark:text-slate-400">
+							Logga in med ditt Google-konto kopplat till personalregistret.
+						</p>
+					</div>
+					<!-- Error Message -->
+					if errMsg != "" {
+						<div
+							role="alert"
+							class="rounded-xl border border-red-200 dark:border-red-800/80 bg-red-50 dark:bg-red-950/60 px-4 py-3 text-sm text-red-800 dark:text-red-200 flex items-start gap-2.5"
+						>
+							<svg class="w-5 h-5 shrink-0 mt-0.5 text-red-600 dark:text-red-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<circle cx="12" cy="12" r="10"></circle>
+								<line x1="12" y1="8" x2="12" y2="12"></line>
+								<line x1="12" y1="16" x2="12.01" y2="16"></line>
+							</svg>
+							<span>{ errMsg }</span>
+						</div>
+					}
+					if !googleConfigured {
+						<div class="rounded-xl border border-amber-200 dark:border-amber-800/80 bg-amber-50 dark:bg-amber-950/50 px-4 py-3 text-xs text-amber-900 dark:text-amber-200">
+							Google OAuth är inte konfigurerat i denna miljö. Sätt <code class="font-mono font-semibold">GOOGLE_CLIENT_ID</code> och <code class="font-mono font-semibold">GOOGLE_CLIENT_SECRET</code> (eller <code class="font-mono font-semibold">DEV_AUTH_BYPASS=true</code> lokalt).
+						</div>
+					}
+					<!-- Google OAuth 2.0 Sign-in Button -->
+					<a
+						href="/auth/google/login"
+						class="w-full inline-flex items-center justify-center gap-3 rounded-xl bg-slate-900 hover:bg-slate-800 active:bg-slate-950 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 px-5 py-3 text-sm font-semibold shadow-sm transition focus:outline-none focus:ring-2 focus:ring-slate-500"
+					>
+						<svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+							<path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"></path>
+							<path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"></path>
+							<path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"></path>
+							<path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"></path>
+						</svg>
+						<span>Logga in med Google</span>
+					</a>
+					<p class="text-center text-xs text-slate-500 dark:text-slate-400">
+						Endast aktiva användare i Substrums personalregister har åtkomst.
+					</p>
+				</div>
+			</main>
+		</body>
+	</html>
+}

@@ -82,6 +82,10 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable
       STORAGE_DIR: /data/storage
       PORT: "8080"
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
+      DEV_AUTH_BYPASS: ${DEV_AUTH_BYPASS:-false}
     ports:
       - "127.0.0.1:8080:8080"
     volumes:

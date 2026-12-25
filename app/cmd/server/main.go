@@ -12,7 +12,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"substrum/internal/auth"
 	"substrum/internal/events"
+	"substrum/views"
 )
 
 func main() {
@@ -51,21 +53,35 @@ func main() {
 		log.Fatalf("start PostgreSQL listener: %v", err)
 	}
 
+	port := envOrDefault("PORT", "8080")
+	authCfg := auth.ConfigFromEnv(port)
+	authStore := auth.NewPostgresStore(pool)
+	authSvc := auth.NewService(authCfg, authStore, func(w http.ResponseWriter, r *http.Request, errMsg string, googleConfigured bool) {
+		if err := views.LoginPage(errMsg, googleConfigured).Render(r.Context(), w); err != nil {
+			log.Printf("render login page: %v", err)
+		}
+	})
+	if authCfg.DevAuthBypass {
+		log.Println("WARNING: DEV_AUTH_BYPASS=true — authentication bypassed for local development")
+	} else {
+		log.Printf("Google OAuth enabled (callback: %s, configured: %t)", authCfg.RedirectURL(), authCfg.IsGoogleConfigured())
+	}
+
 	mux := http.NewServeMux()
 
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.Dir("static"))))
 	registerPWARoutes(mux, "static")
+	authSvc.RegisterRoutes(mux)
 
 	registerArticleRoutes(mux, pool, hub)
 	registerPlanningRoutes(mux, pool, hub)
 	registerBatchRoutes(mux, pool, hub)
 	registerStaffRoutes(mux, pool, hub)
 
-	port := envOrDefault("PORT", "8080")
 	addr := ":" + port
 	server := &http.Server{
 		Addr:    addr,
-		Handler: mux,
+		Handler: authSvc.RequireAuth(mux),
 	}
 
 	go func() {
