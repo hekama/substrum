@@ -39,9 +39,12 @@ type controlInput struct {
 	ExtraJSON    []byte
 }
 
-func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub) {
+func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub, docs *documentRenderer) {
+	if docs == nil {
+		docs = newDocumentRenderer("")
+	}
 	// Register shift, stop, deviation, and Tappningsrapport routes under /batches/shifts/...
-	registerShiftRoutes(mux, pool, hub)
+	registerShiftRoutes(mux, pool, hub, docs)
 
 	// Unified Batchlogg (P01 Operator Workspace + History & Reports)
 	mux.HandleFunc("GET /batches", func(w http.ResponseWriter, r *http.Request) {
@@ -177,8 +180,10 @@ func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			http.Error(w, "Batch hittades inte", http.StatusNotFound)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = views.KvaHeaderBlock(batch).Render(r.Context(), w)
+		if err := docs.renderKvaHeader(w, kvaDocumentData{Batch: batch}); err != nil {
+			log.Printf("render kva header %d: %v", batchID, err)
+			http.Error(w, "Kunde inte rendera dokumenthuvud", http.StatusInternalServerError)
+		}
 	})
 
 	// BOM & Recipe popup for a batch — automatically marks startup_checks.productSheet = "OK"
@@ -319,7 +324,7 @@ func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			return
 		}
 
-		renderControlsFragment(w, r, batchID, viewMode, controls)
+		renderControlsFragment(w, r, docs, batch, viewMode, controls)
 	})
 
 	// Create new control (Mobile form)
@@ -367,7 +372,7 @@ func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			return
 		}
 
-		renderControlsFragment(w, r, batchID, viewMode, controls)
+		renderControlsFragment(w, r, docs, batch, viewMode, controls)
 	})
 
 	// Quick-add blank timestamped control row from KVA-03-01 "+" button
@@ -405,7 +410,7 @@ func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			http.Error(w, "Databasfel", http.StatusInternalServerError)
 			return
 		}
-		renderControlsFragment(w, r, batchID, "a4", controls)
+		renderControlsFragment(w, r, docs, batch, "a4", controls)
 	})
 
 	// On-blur HTMX update of an existing control row in KVA-03-01
@@ -459,7 +464,7 @@ func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			http.Error(w, "Databasfel", http.StatusInternalServerError)
 			return
 		}
-		renderControlsFragment(w, r, batchID, "a4", controls)
+		renderControlsFragment(w, r, docs, batch, "a4", controls)
 	})
 
 	// SSE stream for batch updates
@@ -1257,15 +1262,16 @@ func makeBatchEventsHandler(hub *events.Hub, heartbeat time.Duration) http.Handl
 	}
 }
 
-func renderControlsFragment(w http.ResponseWriter, r *http.Request, batchID int64, viewMode string, controls []views.ControlRow) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	var err error
+func renderControlsFragment(w http.ResponseWriter, r *http.Request, docs *documentRenderer, batch views.BatchDetail, viewMode string, controls []views.ControlRow) {
 	if viewMode == "a4" {
-		err = views.KvaControlRows(batchID, controls).Render(r.Context(), w)
-	} else {
-		err = views.MobileControlCards(controls).Render(r.Context(), w)
+		if err := docs.renderKvaControls(w, kvaDocumentData{Batch: batch, Controls: controls}); err != nil {
+			log.Printf("render controls (a4): %v", err)
+			http.Error(w, "Kunde inte rendera kontrollrader", http.StatusInternalServerError)
+		}
+		return
 	}
-	if err != nil {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := views.MobileControlCards(controls).Render(r.Context(), w); err != nil {
 		log.Printf("render controls (%s): %v", viewMode, err)
 	}
 }

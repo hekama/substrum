@@ -32,7 +32,10 @@ func swedishNow() time.Time {
 	return time.Now().In(swedishLocation())
 }
 
-func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub) {
+func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub, docs *documentRenderer) {
+	if docs == nil {
+		docs = newDocumentRenderer("")
+	}
 	mux.HandleFunc("POST /shifts/start", func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "Kunde inte läsa formulärdata", http.StatusBadRequest)
@@ -113,9 +116,9 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			http.Error(w, "Databasfel", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := views.TappningsRapportSheet(data).Render(r.Context(), w); err != nil {
+		if err := docs.renderTapprapportBody(w, data); err != nil {
 			log.Printf("render tappningsrapport partial %d: %v", shiftID, err)
+			http.Error(w, "Kunde inte rendera dokumentinnehåll", http.StatusInternalServerError)
 		}
 	})
 
@@ -297,8 +300,10 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			http.Error(w, "Databasfel", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = views.TappningsRapportSheet(data).Render(r.Context(), w)
+		if err := docs.renderTapprapportBody(w, data); err != nil {
+			log.Printf("render tapprapport after deviation change %d: %v", shiftID, err)
+			http.Error(w, "Kunde inte rendera dokumentinnehåll", http.StatusInternalServerError)
+		}
 	})
 
 	mux.HandleFunc("POST /shifts/{shiftId}/deviations/{devId}/delete", func(w http.ResponseWriter, r *http.Request) {
@@ -327,8 +332,10 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			http.Error(w, "Databasfel", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = views.TappningsRapportSheet(data).Render(r.Context(), w)
+		if err := docs.renderTapprapportBody(w, data); err != nil {
+			log.Printf("render tapprapport after deviation change %d: %v", shiftID, err)
+			http.Error(w, "Kunde inte rendera dokumentinnehåll", http.StatusInternalServerError)
+		}
 	})
 
 	mux.HandleFunc("GET /shifts/{shiftId}/events", makeShiftEventsHandler(hub, 25*time.Second))

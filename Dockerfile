@@ -37,6 +37,7 @@ WORKDIR /app
 
 COPY --from=builder --chown=substrum:substrum /out/substrum /app/substrum
 COPY --from=builder --chown=substrum:substrum /src/static /app/static
+COPY --from=builder --chown=substrum:substrum /src/templates /app/templates
 
 USER substrum
 

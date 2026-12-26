@@ -1,0 +1,536 @@
+<!-- LOCKED LAYOUT: Do not refactor, restyle, or convert to Tailwind -->
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KVA-03-01 Kontroll Tappning — Batch {{ .Batch.BatchNumber }}</title>
+  <link rel="stylesheet" href="/documents/a4-base.css">
+  <style>
+    @page {
+      size: A4 landscape;
+      margin: 22mm 12mm 10mm 12mm;
+    }
+  </style>
+  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  <script src="https://unpkg.com/htmx-ext-sse@2.2.2/sse.js"></script>
+</head>
+<body>
+  <datalist id="staff-list">
+    {{- range .StaffNames }}
+    <option value="{{ . }}"></option>
+    {{- end }}
+  </datalist>
+
+  <main
+    class="a4-sheet a4-sheet--kva"
+    hx-ext="sse"
+    sse-connect="/batches/{{ .Batch.ID }}/events"
+  >
+    <!-- Dokumenthuvud KVA-03-01 -->
+    <table class="layout-table">
+      <tbody>
+        <tr>
+          <td style="width: 34%;" class="doc-meta">
+            <div class="bold">Dokument: KVA-03-01</div>
+            <div>13:e Protein Import AB - Banco Site</div>
+            <div>Upprättat av Peter Just · Godkänt av: Fredrik Nilsson</div>
+            <div class="semibold">Version 2, Gäller från 2025-09-17</div>
+          </td>
+          <td style="width: 38%;" class="text-center">
+            <h1 class="doc-title">Kontroll Tappning</h1>
+            <div class="doc-subtitle">
+              Batch: <strong class="mono">{{ .Batch.BatchNumber }}</strong>
+              {{- if .Batch.ShiftRef }}
+              · Skiftref: <span class="mono">{{ .Batch.ShiftRef }}</span>
+              {{- end }}
+              · {{ batchStatusLabel .Batch.Status }}
+            </div>
+          </td>
+          <td style="width: 28%;" class="text-right doc-meta">
+            <div>Batch-ID: <span class="mono">#{{ .Batch.ID }}</span></div>
+            <div>Linje: <span class="mono bold">{{ valOrDash .Batch.Line }}</span></div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- Grunddata, Uppstartskontroller & Frysta Riktvärden (SSE-synkad) -->
+    <div
+      id="kva-header-block"
+      hx-get="/documents/kvalitetskontroll/{{ .Batch.ID }}/header"
+      hx-trigger="sse:batch-updated"
+      hx-swap="innerHTML"
+    >
+      {{ template "kva-header" . }}
+    </div>
+
+    <!-- Kronologisk Kontrolltabell (SSE-synkad) -->
+    <table class="doc-table doc-table--fixed striped">
+      <thead>
+        <tr>
+          <th style="width: 7%;">Tid</th>
+          <th style="width: 10%;">Antal prod. Burk</th>
+          <th style="width: 7%;">Smak</th>
+          <th style="width: 7%;">Lukt</th>
+          <th style="width: 8%;">Utseende</th>
+          <th style="width: 9%;">Nivåkontroll</th>
+          <th style="width: 10%;">
+            Brix
+            {{- if .Batch.BrixSpec.Hint }}
+            <span class="hint">{{ .Batch.BrixSpec.Hint }}</span>
+            {{- end }}
+          </th>
+          <th style="width: 10%;">
+            Kolsyra (g/l)
+            {{- if .Batch.CO2Spec.Hint }}
+            <span class="hint">{{ .Batch.CO2Spec.Hint }}</span>
+            {{- end }}
+          </th>
+          <th style="width: 11%;">
+            Pastör temp
+            {{- if .Batch.PasteurSpec.Hint }}
+            <span class="hint">{{ .Batch.PasteurSpec.Hint }}</span>
+            {{- end }}
+          </th>
+          <th style="width: 6%;">pH</th>
+          <th style="width: 12%;">Sign.</th>
+          <th style="width: 3%;" class="no-print"></th>
+        </tr>
+      </thead>
+      <tbody
+        id="kva-controls-rows"
+        hx-get="/documents/kvalitetskontroll/{{ .Batch.ID }}/controls"
+        hx-trigger="sse:batch-updated"
+        hx-swap="innerHTML"
+      >
+        {{ template "kva-controls-rows" . }}
+      </tbody>
+    </table>
+
+    <!-- "+" knapp direkt under kontrolltabellen (döljs vid utskrift) -->
+    <div class="add-row-bar no-print">
+      <button
+        type="button"
+        class="btn-add"
+        hx-post="/batches/{{ .Batch.ID }}/controls/quick-add"
+        hx-target="#kva-controls-rows"
+        hx-swap="innerHTML"
+        title="Lägg till kontrollrad"
+        aria-label="Lägg till kontrollrad"
+      >+</button>
+      <span class="add-row-hint">Lägg till kontrollrad (sparas automatiskt vid ändring / blur)</span>
+    </div>
+  </main>
+</body>
+</html>
+
+{{- define "kva-header" }}
+<!-- Grunddata för körningen -->
+<table class="doc-table doc-table--fixed">
+  <colgroup>
+    <col style="width: 11%;">
+    <col style="width: 16%;">
+    <col style="width: 11%;">
+    <col style="width: 12%;">
+    <col style="width: 10%;">
+    <col style="width: 12%;">
+    <col style="width: 10%;">
+    <col style="width: 18%;">
+  </colgroup>
+  <tbody>
+    <tr>
+      <td class="label">Datum</td>
+      <td class="cell-input">
+        <input
+          type="date"
+          name="date"
+          value="{{ .Batch.BatchDate }}"
+          hx-post="/batches/{{ .Batch.ID }}/update"
+          hx-trigger="change"
+          hx-swap="none"
+          class="cell-control"
+        >
+      </td>
+      <td class="label">Uppstart kl</td>
+      <td class="cell-input">
+        <input
+          type="time"
+          name="start_time"
+          value="{{ .Batch.StartTime }}"
+          hx-post="/batches/{{ .Batch.ID }}/update"
+          hx-trigger="change"
+          hx-swap="none"
+          class="cell-control"
+        >
+      </td>
+      <td class="label">Avslut kl</td>
+      <td class="cell-input">
+        <input
+          type="time"
+          name="stop_time"
+          value="{{ .Batch.StopTime }}"
+          hx-post="/batches/{{ .Batch.ID }}/update"
+          hx-trigger="change"
+          hx-swap="none"
+          class="cell-control"
+        >
+      </td>
+      <td class="label">Linje</td>
+      <td class="readonly mono semibold">{{ valOrDash .Batch.Line }}</td>
+    </tr>
+    <tr>
+      <td class="label">Artikel nr</td>
+      <td class="readonly mono semibold">{{ valOrDash .Batch.BancoArt }}</td>
+      <td class="label">Sort</td>
+      <td colspan="3" class="readonly semibold truncate">{{ valOrDash .Batch.ArticleName }}</td>
+      <td class="label">Skift</td>
+      <td class="readonly semibold">{{ valOrDash .Batch.Shift }}</td>
+    </tr>
+    <tr>
+      <td class="label">Bäst före datum</td>
+      <td class="cell-input">
+        <input
+          type="date"
+          name="best_before"
+          value="{{ .Batch.BestBefore }}"
+          hx-post="/batches/{{ .Batch.ID }}/update"
+          hx-trigger="change"
+          hx-swap="none"
+          class="cell-control"
+        >
+      </td>
+      <td class="label">CIP KONTROLL</td>
+      <td class="cell-input">
+        <select
+          name="sc_cip_control"
+          hx-post="/batches/{{ .Batch.ID }}/update"
+          hx-trigger="change"
+          hx-swap="none"
+          class="cell-control cell-control--center {{ okSelectClass .Batch.StartupChecks.CIPControl }}"
+        >
+          <option value=""{{ if eq .Batch.StartupChecks.CIPControl "" }} selected{{ end }}></option>
+          <option value="OK"{{ if eq .Batch.StartupChecks.CIPControl "OK" }} selected{{ end }}>OK</option>
+          <option value="EJ OK"{{ if isEjOk .Batch.StartupChecks.CIPControl }} selected{{ end }}>EJ OK</option>
+        </select>
+      </td>
+      <td class="label">Batchnr lock</td>
+      <td colspan="3" class="cell-input">
+        <input
+          type="text"
+          name="lid_batch_no"
+          value="{{ .Batch.LidBatchNo }}"
+          placeholder="Skanna eller skriv batchnr..."
+          hx-post="/batches/{{ .Batch.ID }}/update"
+          hx-trigger="blur changed"
+          hx-swap="none"
+          class="cell-control"
+        >
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- Uppstartskontroller + Frysta Riktvärden -->
+<table class="layout-table">
+  <tbody>
+    <tr>
+      <td style="width: 66%;">
+        <table class="doc-table doc-table--fixed" style="margin-bottom: 0;">
+          <tbody>
+            <tr>
+              <td class="label">Kontroll Produktblad</td>
+              <td class="cell-input">
+                <select
+                  name="sc_product_sheet"
+                  hx-post="/batches/{{ .Batch.ID }}/update"
+                  hx-trigger="change"
+                  hx-swap="none"
+                  class="cell-control cell-control--center {{ okSelectClass .Batch.StartupChecks.ProductSheet }}"
+                >
+                  <option value=""{{ if eq .Batch.StartupChecks.ProductSheet "" }} selected{{ end }}></option>
+                  <option value="OK"{{ if eq .Batch.StartupChecks.ProductSheet "OK" }} selected{{ end }}>OK</option>
+                  <option value="EJ OK"{{ if isEjOk .Batch.StartupChecks.ProductSheet }} selected{{ end }}>EJ OK</option>
+                </select>
+              </td>
+              <td class="label">Skummat tappen</td>
+              <td class="cell-input">
+                <select
+                  name="sc_foaming"
+                  hx-post="/batches/{{ .Batch.ID }}/update"
+                  hx-trigger="change"
+                  hx-swap="none"
+                  class="cell-control cell-control--center {{ okSelectClass .Batch.StartupChecks.Foaming }}"
+                >
+                  <option value=""{{ if eq .Batch.StartupChecks.Foaming "" }} selected{{ end }}></option>
+                  <option value="OK"{{ if eq .Batch.StartupChecks.Foaming "OK" }} selected{{ end }}>OK</option>
+                  <option value="EJ OK"{{ if isEjOk .Batch.StartupChecks.Foaming }} selected{{ end }}>EJ OK</option>
+                </select>
+              </td>
+              <td class="label">Nivåkontroll</td>
+              <td class="cell-input">
+                <select
+                  name="sc_fill_level"
+                  hx-post="/batches/{{ .Batch.ID }}/update"
+                  hx-trigger="change"
+                  hx-swap="none"
+                  class="cell-control cell-control--center {{ okSelectClass .Batch.StartupChecks.FillLevelCheck }}"
+                >
+                  <option value=""{{ if eq .Batch.StartupChecks.FillLevelCheck "" }} selected{{ end }}></option>
+                  <option value="OK"{{ if eq .Batch.StartupChecks.FillLevelCheck "OK" }} selected{{ end }}>OK</option>
+                  <option value="EJ OK"{{ if isEjOk .Batch.StartupChecks.FillLevelCheck }} selected{{ end }}>EJ OK</option>
+                </select>
+              </td>
+            </tr>
+            <tr>
+              <td class="label">Datum kontroll</td>
+              <td class="cell-input">
+                <select
+                  name="sc_date_check"
+                  hx-post="/batches/{{ .Batch.ID }}/update"
+                  hx-trigger="change"
+                  hx-swap="none"
+                  class="cell-control cell-control--center {{ okSelectClass .Batch.StartupChecks.DateCheck }}"
+                >
+                  <option value=""{{ if eq .Batch.StartupChecks.DateCheck "" }} selected{{ end }}></option>
+                  <option value="OK"{{ if eq .Batch.StartupChecks.DateCheck "OK" }} selected{{ end }}>OK</option>
+                  <option value="EJ OK"{{ if isEjOk .Batch.StartupChecks.DateCheck }} selected{{ end }}>EJ OK</option>
+                </select>
+              </td>
+              <td class="label">Rinservatten</td>
+              <td class="cell-input">
+                <select
+                  name="sc_rinse_water"
+                  hx-post="/batches/{{ .Batch.ID }}/update"
+                  hx-trigger="change"
+                  hx-swap="none"
+                  class="cell-control cell-control--center {{ okSelectClass .Batch.StartupChecks.RinseWater }}"
+                >
+                  <option value=""{{ if eq .Batch.StartupChecks.RinseWater "" }} selected{{ end }}></option>
+                  <option value="OK"{{ if eq .Batch.StartupChecks.RinseWater "OK" }} selected{{ end }}>OK</option>
+                  <option value="EJ OK"{{ if isEjOk .Batch.StartupChecks.RinseWater }} selected{{ end }}>EJ OK</option>
+                </select>
+              </td>
+              <td class="label">Sign. Tappmaskinist</td>
+              <td class="cell-input">
+                <input
+                  type="text"
+                  name="sc_operator_sign"
+                  list="staff-list"
+                  value="{{ .Batch.StartupChecks.OperatorSign }}"
+                  placeholder="Initialer"
+                  hx-post="/batches/{{ .Batch.ID }}/update"
+                  hx-trigger="blur changed"
+                  hx-swap="none"
+                  class="cell-control"
+                >
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </td>
+      <td class="layout-gap"></td>
+      <td style="width: 33%;">
+        <table class="doc-table doc-table--fixed" style="margin-bottom: 0;">
+          <thead>
+            <tr>
+              <th colspan="3">Riktvärden (Fryst recept)</th>
+              <th>Verifierad av</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="sublabel">Brix</td>
+              <td class="sublabel">Pastör</td>
+              <td class="sublabel">CO2</td>
+              <td rowspan="2" class="cell-input">
+                <input
+                  type="text"
+                  name="sc_verified_by"
+                  list="staff-list"
+                  value="{{ .Batch.StartupChecks.VerifiedBy }}"
+                  placeholder="Prod.chef / Labb"
+                  hx-post="/batches/{{ .Batch.ID }}/update"
+                  hx-trigger="blur changed"
+                  hx-swap="none"
+                  class="cell-control cell-control--center"
+                >
+              </td>
+            </tr>
+            <tr>
+              <td class="text-center mono semibold">{{ valOrDash .Batch.BrixSpec.Label }}</td>
+              <td class="text-center mono semibold">{{ valOrDash .Batch.PasteurSpec.Label }}</td>
+              <td class="text-center mono semibold">{{ valOrDash .Batch.CO2Spec.Label }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </td>
+    </tr>
+  </tbody>
+</table>
+{{- end }}
+
+{{- define "kva-controls-rows" }}
+{{- $batchID := .Batch.ID }}
+{{- if eq (len .Controls) 0 }}
+<tr>
+  <td colspan="12" class="text-center muted italic" style="padding: 14px 8px;">
+    Inga timkontroller loggade ännu — klicka på <strong>+</strong> nedan eller logga från mobilen.
+  </td>
+</tr>
+{{- else }}
+{{- range .Controls }}
+<tr>
+  <td class="cell-input">
+    <input
+      type="time"
+      name="time"
+      value="{{ .TimeLabel }}"
+      hx-post="/batches/{{ $batchID }}/controls/{{ .ID }}"
+      hx-trigger="change"
+      hx-swap="none"
+      class="cell-control cell-control--center cell-control--mono"
+    >
+  </td>
+  <td class="cell-input">
+    <input
+      type="number"
+      name="cur_amount"
+      value="{{ .CurAmount }}"
+      hx-post="/batches/{{ $batchID }}/controls/{{ .ID }}"
+      hx-trigger="blur changed"
+      hx-swap="none"
+      class="cell-control cell-control--center cell-control--mono"
+    >
+  </td>
+  <td class="cell-input">
+    <select
+      name="taste"
+      hx-post="/batches/{{ $batchID }}/controls/{{ .ID }}"
+      hx-trigger="change"
+      hx-swap="none"
+      class="cell-control cell-control--center {{ okSelectClass .Taste }}"
+    >
+      <option value=""{{ if eq .Taste "" }} selected{{ end }}></option>
+      <option value="OK"{{ if eq .Taste "OK" }} selected{{ end }}>OK</option>
+      <option value="EJ OK"{{ if isEjOk .Taste }} selected{{ end }}>EJ OK</option>
+    </select>
+  </td>
+  <td class="cell-input">
+    <select
+      name="aroma"
+      hx-post="/batches/{{ $batchID }}/controls/{{ .ID }}"
+      hx-trigger="change"
+      hx-swap="none"
+      class="cell-control cell-control--center {{ okSelectClass .Aroma }}"
+    >
+      <option value=""{{ if eq .Aroma "" }} selected{{ end }}></option>
+      <option value="OK"{{ if eq .Aroma "OK" }} selected{{ end }}>OK</option>
+      <option value="EJ OK"{{ if isEjOk .Aroma }} selected{{ end }}>EJ OK</option>
+    </select>
+  </td>
+  <td class="cell-input">
+    <select
+      name="appearance"
+      hx-post="/batches/{{ $batchID }}/controls/{{ .ID }}"
+      hx-trigger="change"
+      hx-swap="none"
+      class="cell-control cell-control--center {{ okSelectClass .Appearance }}"
+    >
+      <option value=""{{ if eq .Appearance "" }} selected{{ end }}></option>
+      <option value="OK"{{ if eq .Appearance "OK" }} selected{{ end }}>OK</option>
+      <option value="EJ OK"{{ if isEjOk .Appearance }} selected{{ end }}>EJ OK</option>
+    </select>
+  </td>
+  <td class="cell-input">
+    <select
+      name="fill_level"
+      hx-post="/batches/{{ $batchID }}/controls/{{ .ID }}"
+      hx-trigger="change"
+      hx-swap="none"
+      class="cell-control cell-control--center {{ okSelectClass .FillLevel }}"
+    >
+      <option value=""{{ if eq .FillLevel "" }} selected{{ end }}></option>
+      <option value="OK"{{ if eq .FillLevel "OK" }} selected{{ end }}>OK</option>
+      <option value="EJ OK"{{ if isEjOk .FillLevel }} selected{{ end }}>EJ OK</option>
+    </select>
+  </td>
+  <td class="cell-input{{ if .BrixOut }} cell-alert{{ end }}">
+    <input
+      type="text"
+      inputmode="decimal"
+      name="brix"
+      value="{{ .Brix }}"
+      hx-post="/batches/{{ $batchID }}/controls/{{ .ID }}"
+      hx-trigger="blur changed"
+      hx-swap="none"
+      class="cell-control cell-control--center cell-control--mono{{ if .BrixOut }} cell-alert{{ end }}"
+    >
+  </td>
+  <td class="cell-input{{ if .CO2Out }} cell-alert{{ end }}">
+    <input
+      type="text"
+      inputmode="decimal"
+      name="co2"
+      value="{{ .CO2 }}"
+      hx-post="/batches/{{ $batchID }}/controls/{{ .ID }}"
+      hx-trigger="blur changed"
+      hx-swap="none"
+      class="cell-control cell-control--center cell-control--mono{{ if .CO2Out }} cell-alert{{ end }}"
+    >
+  </td>
+  <td class="cell-input{{ if .PasteurOut }} cell-alert{{ end }}">
+    <input
+      type="text"
+      inputmode="decimal"
+      name="temperature"
+      value="{{ .Temperature }}"
+      hx-post="/batches/{{ $batchID }}/controls/{{ .ID }}"
+      hx-trigger="blur changed"
+      hx-swap="none"
+      class="cell-control cell-control--center cell-control--mono{{ if .PasteurOut }} cell-alert{{ end }}"
+    >
+  </td>
+  <td class="cell-input{{ if .PHOut }} cell-alert{{ end }}">
+    <input
+      type="text"
+      inputmode="decimal"
+      name="ph"
+      value="{{ .PH }}"
+      hx-post="/batches/{{ $batchID }}/controls/{{ .ID }}"
+      hx-trigger="blur changed"
+      hx-swap="none"
+      class="cell-control cell-control--center cell-control--mono{{ if .PHOut }} cell-alert{{ end }}"
+    >
+  </td>
+  <td class="cell-input text-center">
+    {{- if .Signature }}
+    <img {{ safeDataSVGAttr .Signature }} alt="Signatur" class="sig-img">
+    {{- else }}
+    <input
+      type="text"
+      name="operator_name"
+      list="staff-list"
+      value="{{ .OperatorName }}"
+      hx-post="/batches/{{ $batchID }}/controls/{{ .ID }}"
+      hx-trigger="blur changed"
+      hx-swap="none"
+      class="cell-control cell-control--center"
+    >
+    {{- end }}
+  </td>
+  <td class="cell-input text-center no-print">
+    <button
+      type="button"
+      class="btn-delete"
+      hx-post="/batches/{{ $batchID }}/controls/{{ .ID }}/delete"
+      hx-target="#kva-controls-rows"
+      hx-swap="innerHTML"
+      hx-confirm="Ta bort denna kontrollrad?"
+      title="Ta bort rad"
+    >×</button>
+  </td>
+</tr>
+{{- end }}
+{{- end }}
+{{- end }}

@@ -2,7 +2,6 @@ package views
 
 import (
 	"fmt"
-	"strconv"
 )
 
 templ staffDatalist(staffNames []string) {
@@ -11,44 +10,6 @@ templ staffDatalist(staffNames []string) {
 			<option value={ name }></option>
 		}
 	</datalist>
-}
-
-templ okSelect(name, val, postURL string) {
-	<select
-		name={ name }
-		hx-post={ postURL }
-		hx-trigger="change"
-		hx-swap="none"
-		class={ "w-full h-full px-1.5 py-1 text-center text-xs font-semibold bg-white focus:outline-none focus:bg-slate-100 " + okSelectColor(val) }
-	>
-		<option value="" selected?={ val == "" }></option>
-		<option value="OK" selected?={ val == "OK" }>OK</option>
-		<option value="EJ OK" selected?={ val == "EJ OK" || val == "Ej OK" }>EJ OK</option>
-	</select>
-}
-
-func okSelectColor(val string) string {
-	if val == "EJ OK" || val == "Ej OK" {
-		return "bg-red-50 text-red-800"
-	}
-	if val == "OK" {
-		return "text-emerald-800"
-	}
-	return "text-black"
-}
-
-templ controlRowSelect(name, val, postURL string) {
-	<select
-		name={ name }
-		hx-post={ postURL }
-		hx-trigger="change"
-		hx-swap="none"
-		class={ "w-full h-full px-1 py-1 text-center text-xs font-semibold bg-white focus:outline-none focus:bg-slate-100 " + okSelectColor(val) }
-	>
-		<option value="" selected?={ val == "" }></option>
-		<option value="OK" selected?={ val == "OK" }>OK</option>
-		<option value="EJ OK" selected?={ val == "EJ OK" || val == "Ej OK" }>EJ OK</option>
-	</select>
 }
 
 templ ControlTimerBanner(batch BatchDetail) {
@@ -158,16 +119,30 @@ templ BatchPage(batch BatchDetail, controls []ControlRow, staffNames []string, v
 						</a>
 					</div>
 					if viewMode == "a4" {
+						<a
+							href={ templ.SafeURL(fmt.Sprintf("/documents/kvalitetskontroll/%d", batch.ID)) }
+							target="_blank"
+							rel="noopener"
+							class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+							title="Öppna fristående A4-dokument i ny flik"
+						>
+							<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+								<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+								<polyline points="15 3 21 3 21 9"></polyline>
+								<line x1="10" y1="14" x2="21" y2="3"></line>
+							</svg>
+							Öppna flik
+						</a>
 						<button
 							type="button"
-							onclick="window.print()"
+							onclick="const f = document.getElementById('doc-preview'); if (f && f.contentWindow) { f.contentWindow.focus(); f.contentWindow.print(); }"
 							class="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 px-3.5 py-2 text-sm font-medium text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white"
 						>
 							<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 								<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
 								<rect x="6" y="14" width="12" height="8"></rect>
 							</svg>
-							Skriv ut A4
+							Skriv ut / PDF
 						</button>
 					}
 				</div>
@@ -518,9 +493,8 @@ func metricCellClass(out bool) string {
 }
 
 templ BatchKvaView(batch BatchDetail, controls []ControlRow, staffNames []string) {
-	@staffDatalist(staffNames)
-	<!-- Recipe & Line Settings Info Strip (hidden on print) -->
-	<div class="max-w-[297mm] mx-auto bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-lg px-4 py-2.5 text-xs text-slate-700 dark:text-slate-300 flex flex-wrap items-center gap-x-5 gap-y-1 print:hidden">
+	<!-- Recipe & Line Settings Info Strip (outside printable A4 iframe) -->
+	<div class="bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-lg px-4 py-2.5 text-xs text-slate-700 dark:text-slate-300 flex flex-wrap items-center gap-x-5 gap-y-1">
 		<span class="font-semibold text-slate-900 dark:text-slate-100">Fryst recept &amp; inställningar ({ valOrDash(batch.Line) }):</span>
 		<span>Burk / Lock: <strong class="text-slate-900 dark:text-slate-100">{ valOrDash(batch.BomSnapshot.CanType) } / { valOrDash(batch.BomSnapshot.LidType) }</strong></span>
 		<span>Tråg: <strong class="text-slate-900 dark:text-slate-100">{ valOrDash(batch.BomSnapshot.DFPTray) }</strong></span>
@@ -532,401 +506,13 @@ templ BatchKvaView(batch BatchDetail, controls []ControlRow, staffNames []string
 			<span>Mixer L2: <strong class="font-mono">{ lineSettingStr(batch.BomSnapshot.LineSettings, "mixer_setting_l2") }</strong></span>
 		}
 	</div>
-	<!-- Printable Landscape A4 KVA-03-01 Sheet (locked to A4 paper, white background, black text; ignores dark mode) -->
-	<div class="overflow-x-auto pb-4 print:overflow-visible print:pb-0">
-		<div
-			class="kva-page w-[297mm] min-h-[210mm] mx-auto bg-white text-black border border-slate-300 shadow-md px-[12mm] pb-[10mm] pt-[22mm] print:w-auto print:min-h-0 print:border-0 print:shadow-none print:px-0 print:pb-0"
-			hx-ext="sse"
-			sse-connect={ fmt.Sprintf("/batches/%d/events", batch.ID) }
-		>
-			<!-- Fixed KVA-03-01 Document Header -->
-			<div class="grid grid-cols-3 items-start mb-3 text-black">
-				<div class="text-[10px] leading-snug text-black">
-					<div class="font-semibold text-black">Dokument: KVA-03-01</div>
-					<div>13:e Protein Import AB - Banco Site</div>
-					<div>Upprättat av Peter Just · Godkänt av: Fredrik Nilsson</div>
-					<div class="font-medium">Version 2, Gäller från 2025-09-17</div>
-				</div>
-				<div class="text-center">
-					<h1 class="text-xl font-bold tracking-tight text-black">Kontroll Tappning</h1>
-					<div class="text-xs text-slate-800 mt-0.5">
-						Batch: <strong class="font-mono text-black">{ batch.BatchNumber }</strong>
-						if batch.ShiftRef != "" {
-							<span> · Skiftref: <span class="font-mono">{ batch.ShiftRef }</span></span>
-						}
-						<span> · { batchStatusLabel(batch.Status) }</span>
-					</div>
-				</div>
-				<div class="text-right text-[10px] text-slate-800">
-					<div>Batch-ID: <span class="font-mono">#{ strconv.FormatInt(batch.ID, 10) }</span></div>
-					<div>Linje: <span class="font-mono font-semibold text-black">{ valOrDash(batch.Line) }</span></div>
-				</div>
-			</div>
-			<!-- Batch Metadata & Inherited Startup Checks (SSE-synced + on-blur HTMX save) -->
-			<div
-				id="kva-header-block"
-				hx-get={ fmt.Sprintf("/batches/%d/kva-header", batch.ID) }
-				hx-trigger="sse:batch-updated"
-				hx-swap="innerHTML"
-			>
-				@KvaHeaderBlock(batch)
-			</div>
-			<!-- Chronological Control Log Table -->
-			<table class="w-full border-collapse border border-black text-xs text-black mt-2">
-				<thead>
-					<tr class="bg-slate-200 text-black text-[10px] uppercase tracking-wider">
-						<th class="border border-black px-1.5 py-1.5 text-center w-[7%]">Tid</th>
-						<th class="border border-black px-1.5 py-1.5 text-center w-[10%]">Antal prod. Burk</th>
-						<th class="border border-black px-1.5 py-1.5 text-center w-[7%]">Smak</th>
-						<th class="border border-black px-1.5 py-1.5 text-center w-[7%]">Lukt</th>
-						<th class="border border-black px-1.5 py-1.5 text-center w-[8%]">Utseende</th>
-						<th class="border border-black px-1.5 py-1.5 text-center w-[9%]">Nivåkontroll</th>
-						<th class="border border-black px-1.5 py-1.5 text-center w-[10%]">
-							Brix
-							if batch.BrixSpec.Hint != "" {
-								<div class="font-normal text-[9px] text-slate-700 normal-case">{ batch.BrixSpec.Hint }</div>
-							}
-						</th>
-						<th class="border border-black px-1.5 py-1.5 text-center w-[10%]">
-							Kolsyra (g/l)
-							if batch.CO2Spec.Hint != "" {
-								<div class="font-normal text-[9px] text-slate-700 normal-case">{ batch.CO2Spec.Hint }</div>
-							}
-						</th>
-						<th class="border border-black px-1.5 py-1.5 text-center w-[11%]">
-							Pastör temp
-							if batch.PasteurSpec.Hint != "" {
-								<div class="font-normal text-[9px] text-slate-700 normal-case">{ batch.PasteurSpec.Hint }</div>
-							}
-						</th>
-						<th class="border border-black px-1.5 py-1.5 text-center w-[6%]">pH</th>
-						<th class="border border-black px-1.5 py-1.5 text-center w-[12%]">Sign.</th>
-						<th class="border border-black px-1 py-1.5 text-center w-[3%] print:hidden"></th>
-					</tr>
-				</thead>
-				<tbody
-					id="kva-controls-rows"
-					hx-get={ fmt.Sprintf("/batches/%d/controls?view=a4", batch.ID) }
-					hx-trigger="sse:batch-updated"
-					hx-swap="innerHTML"
-				>
-					@KvaControlRows(batch.ID, controls)
-				</tbody>
-			</table>
-			<!-- "+" button directly below control table (hidden on print) -->
-			<div class="mt-2 flex items-center gap-2 print:hidden">
-				<button
-					type="button"
-					hx-post={ fmt.Sprintf("/batches/%d/controls/quick-add", batch.ID) }
-					hx-target="#kva-controls-rows"
-					hx-swap="innerHTML"
-					title="Lägg till kontrollrad"
-					aria-label="Lägg till kontrollrad"
-					class="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-teal-700 text-white shadow-sm hover:bg-teal-800"
-				>
-					<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-						<path d="M12 5v14M5 12h14"></path>
-					</svg>
-				</button>
-				<span class="text-xs text-slate-600">Lägg till kontrollrad (sparas automatiskt vid ändring / blur)</span>
-			</div>
-		</div>
+	<!-- Standalone A4 KVA-03-01 Document Preview Iframe (layout-locked HTML/CSS, live-mirrored via SSE) -->
+	<div class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-200 dark:bg-slate-800 shadow-sm overflow-hidden">
+		<iframe
+			id="doc-preview"
+			src={ fmt.Sprintf("/documents/kvalitetskontroll/%d", batch.ID) }
+			title={ fmt.Sprintf("KVA-03-01 Kontroll Tappning — Batch %s", batch.BatchNumber) }
+			class="block w-full h-[calc(100vh-15rem)] min-h-[720px] border-0 bg-slate-200"
+		></iframe>
 	</div>
-}
-
-templ KvaHeaderBlock(batch BatchDetail) {
-	<!-- Grunddata för körningen -->
-	<table class="w-full border-collapse border border-black text-xs text-black mb-2 table-fixed">
-		<colgroup>
-			<col style="width:11%"/>
-			<col style="width:16%"/>
-			<col style="width:11%"/>
-			<col style="width:12%"/>
-			<col style="width:10%"/>
-			<col style="width:12%"/>
-			<col style="width:10%"/>
-			<col style="width:18%"/>
-		</colgroup>
-		<tr>
-			<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">Datum</td>
-			<td class="border border-black bg-white p-0">
-				<input
-					type="date"
-					name="date"
-					value={ batch.BatchDate }
-					hx-post={ fmt.Sprintf("/batches/%d/update", batch.ID) }
-					hx-trigger="change"
-					hx-swap="none"
-					class="w-full px-1.5 py-1 text-xs font-semibold text-black bg-transparent focus:outline-none focus:bg-slate-100"
-				/>
-			</td>
-			<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">Uppstart kl</td>
-			<td class="border border-black bg-white p-0">
-				<input
-					type="time"
-					name="start_time"
-					value={ batch.StartTime }
-					hx-post={ fmt.Sprintf("/batches/%d/update", batch.ID) }
-					hx-trigger="change"
-					hx-swap="none"
-					class="w-full px-1.5 py-1 text-xs font-semibold text-black bg-transparent focus:outline-none focus:bg-slate-100"
-				/>
-			</td>
-			<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">Avslut kl</td>
-			<td class="border border-black bg-white p-0">
-				<input
-					type="time"
-					name="stop_time"
-					value={ batch.StopTime }
-					hx-post={ fmt.Sprintf("/batches/%d/update", batch.ID) }
-					hx-trigger="change"
-					hx-swap="none"
-					class="w-full px-1.5 py-1 text-xs font-semibold text-black bg-transparent focus:outline-none focus:bg-slate-100"
-				/>
-			</td>
-			<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">Linje</td>
-			<td class="border border-black px-1.5 py-1 font-mono font-semibold text-black bg-slate-50">{ valOrDash(batch.Line) }</td>
-		</tr>
-		<tr>
-			<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">Artikel nr</td>
-			<td class="border border-black px-1.5 py-1 font-mono font-semibold text-black bg-slate-50">{ valOrDash(batch.BancoArt) }</td>
-			<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">Sort</td>
-			<td colspan="3" class="border border-black px-1.5 py-1 font-semibold text-black bg-slate-50 truncate">{ valOrDash(batch.ArticleName) }</td>
-			<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">Skift</td>
-			<td class="border border-black px-1.5 py-1 font-semibold text-black bg-slate-50">{ valOrDash(batch.Shift) }</td>
-		</tr>
-		<tr>
-			<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">Bäst före datum</td>
-			<td class="border border-black bg-white p-0">
-				<input
-					type="date"
-					name="best_before"
-					value={ batch.BestBefore }
-					hx-post={ fmt.Sprintf("/batches/%d/update", batch.ID) }
-					hx-trigger="change"
-					hx-swap="none"
-					class="w-full px-1.5 py-1 text-xs font-semibold text-black bg-transparent focus:outline-none focus:bg-slate-100"
-				/>
-			</td>
-			<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">CIP KONTROLL</td>
-			<td class="border border-black bg-white p-0">
-				@okSelect("sc_cip_control", batch.StartupChecks.CIPControl, fmt.Sprintf("/batches/%d/update", batch.ID))
-			</td>
-			<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">Batchnr lock</td>
-			<td colspan="3" class="border border-black bg-white p-0">
-				<input
-					type="text"
-					name="lid_batch_no"
-					value={ batch.LidBatchNo }
-					placeholder="Skanna eller skriv batchnr..."
-					hx-post={ fmt.Sprintf("/batches/%d/update", batch.ID) }
-					hx-trigger="blur changed"
-					hx-swap="none"
-					class="w-full px-1.5 py-1 text-xs font-semibold text-black placeholder:text-slate-400 bg-transparent focus:outline-none focus:bg-slate-100"
-				/>
-			</td>
-		</tr>
-	</table>
-	<!-- Uppstartskontroller + Frysta Riktvärden -->
-	<div class="grid grid-cols-3 gap-2.5 mb-2">
-		<table class="col-span-2 w-full border-collapse border border-black text-xs text-black table-fixed">
-			<tr>
-				<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">Kontroll Produktblad</td>
-				<td class="border border-black bg-white p-0">
-					@okSelect("sc_product_sheet", batch.StartupChecks.ProductSheet, fmt.Sprintf("/batches/%d/update", batch.ID))
-				</td>
-				<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">Skummat tappen</td>
-				<td class="border border-black bg-white p-0">
-					@okSelect("sc_foaming", batch.StartupChecks.Foaming, fmt.Sprintf("/batches/%d/update", batch.ID))
-				</td>
-				<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">Nivåkontroll</td>
-				<td class="border border-black bg-white p-0">
-					@okSelect("sc_fill_level", batch.StartupChecks.FillLevelCheck, fmt.Sprintf("/batches/%d/update", batch.ID))
-				</td>
-			</tr>
-			<tr>
-				<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">Datum kontroll</td>
-				<td class="border border-black bg-white p-0">
-					@okSelect("sc_date_check", batch.StartupChecks.DateCheck, fmt.Sprintf("/batches/%d/update", batch.ID))
-				</td>
-				<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">Rinservatten</td>
-				<td class="border border-black bg-white p-0">
-					@okSelect("sc_rinse_water", batch.StartupChecks.RinseWater, fmt.Sprintf("/batches/%d/update", batch.ID))
-				</td>
-				<td class="border border-black bg-slate-200 px-1.5 py-1 font-bold text-[10px] text-black">Sign. Tappmaskinist</td>
-				<td class="border border-black bg-white p-0">
-					<input
-						type="text"
-						name="sc_operator_sign"
-						value={ batch.StartupChecks.OperatorSign }
-						placeholder="Initialer"
-						hx-post={ fmt.Sprintf("/batches/%d/update", batch.ID) }
-						hx-trigger="blur changed"
-						hx-swap="none"
-						class="w-full px-1.5 py-1 text-xs font-semibold text-black placeholder:text-slate-400 bg-transparent focus:outline-none focus:bg-slate-100"
-					/>
-				</td>
-			</tr>
-		</table>
-		<table class="w-full border-collapse border border-black text-xs text-black table-fixed">
-			<tr>
-				<th colspan="3" class="border border-black bg-slate-200 px-1.5 py-1 text-center font-bold text-[10px] text-black">Riktvärden (Fryst recept)</th>
-				<th class="border border-black bg-slate-200 px-1.5 py-1 text-center font-bold text-[10px] text-black">Verifierad av</th>
-			</tr>
-			<tr>
-				<td class="border border-black bg-slate-100 px-1 py-0.5 text-center font-bold text-[10px] text-black">Brix</td>
-				<td class="border border-black bg-slate-100 px-1 py-0.5 text-center font-bold text-[10px] text-black">Pastör</td>
-				<td class="border border-black bg-slate-100 px-1 py-0.5 text-center font-bold text-[10px] text-black">CO2</td>
-				<td rowspan="2" class="border border-black bg-white p-0 align-middle">
-					<input
-						type="text"
-						name="sc_verified_by"
-						value={ batch.StartupChecks.VerifiedBy }
-						placeholder="Prod.chef / Labb"
-						hx-post={ fmt.Sprintf("/batches/%d/update", batch.ID) }
-						hx-trigger="blur changed"
-						hx-swap="none"
-						class="w-full h-full px-1.5 py-1 text-center text-xs font-semibold text-black placeholder:text-slate-400 bg-transparent focus:outline-none focus:bg-slate-100"
-					/>
-				</td>
-			</tr>
-			<tr>
-				<td class="border border-black bg-white px-1 py-1 text-center font-mono font-semibold text-black">{ valOrDash(batch.BrixSpec.Label) }</td>
-				<td class="border border-black bg-white px-1 py-1 text-center font-mono font-semibold text-black">{ valOrDash(batch.PasteurSpec.Label) }</td>
-				<td class="border border-black bg-white px-1 py-1 text-center font-mono font-semibold text-black">{ valOrDash(batch.CO2Spec.Label) }</td>
-			</tr>
-		</table>
-	</div>
-}
-
-templ KvaControlRows(batchID int64, controls []ControlRow) {
-	if len(controls) == 0 {
-		<tr>
-			<td colspan="12" class="border border-black bg-white px-3 py-5 text-center text-slate-600 italic">
-				Inga timkontroller loggade ännu — klicka på <strong>+</strong> nedan eller logga från mobilen.
-			</td>
-		</tr>
-	} else {
-		for _, c := range controls {
-			<tr class="odd:bg-white even:bg-slate-50/70 text-black">
-				<td class="border border-black p-0">
-					<input
-						type="time"
-						name="time"
-						value={ c.TimeLabel }
-						hx-post={ fmt.Sprintf("/batches/%d/controls/%d", batchID, c.ID) }
-						hx-trigger="change"
-						hx-swap="none"
-						class="w-full px-1 py-1 text-center font-mono text-xs font-semibold text-black bg-transparent focus:outline-none focus:bg-slate-100"
-					/>
-				</td>
-				<td class="border border-black p-0">
-					<input
-						type="number"
-						name="cur_amount"
-						value={ c.CurAmount }
-						hx-post={ fmt.Sprintf("/batches/%d/controls/%d", batchID, c.ID) }
-						hx-trigger="blur changed"
-						hx-swap="none"
-						class="w-full px-1 py-1 text-center font-mono text-xs font-semibold text-black bg-transparent focus:outline-none focus:bg-slate-100"
-					/>
-				</td>
-				<td class="border border-black p-0">
-					@controlRowSelect("taste", c.Taste, fmt.Sprintf("/batches/%d/controls/%d", batchID, c.ID))
-				</td>
-				<td class="border border-black p-0">
-					@controlRowSelect("aroma", c.Aroma, fmt.Sprintf("/batches/%d/controls/%d", batchID, c.ID))
-				</td>
-				<td class="border border-black p-0">
-					@controlRowSelect("appearance", c.Appearance, fmt.Sprintf("/batches/%d/controls/%d", batchID, c.ID))
-				</td>
-				<td class="border border-black p-0">
-					@controlRowSelect("fill_level", c.FillLevel, fmt.Sprintf("/batches/%d/controls/%d", batchID, c.ID))
-				</td>
-				<td class="border border-black p-0">
-					<input
-						type="text"
-						inputmode="decimal"
-						name="brix"
-						value={ c.Brix }
-						hx-post={ fmt.Sprintf("/batches/%d/controls/%d", batchID, c.ID) }
-						hx-trigger="blur changed"
-						hx-swap="none"
-						class={ "w-full px-1 py-1 text-center font-mono text-xs font-semibold focus:outline-none focus:bg-slate-100 " + kvaNumCellClass(c.BrixOut) }
-					/>
-				</td>
-				<td class="border border-black p-0">
-					<input
-						type="text"
-						inputmode="decimal"
-						name="co2"
-						value={ c.CO2 }
-						hx-post={ fmt.Sprintf("/batches/%d/controls/%d", batchID, c.ID) }
-						hx-trigger="blur changed"
-						hx-swap="none"
-						class={ "w-full px-1 py-1 text-center font-mono text-xs font-semibold focus:outline-none focus:bg-slate-100 " + kvaNumCellClass(c.CO2Out) }
-					/>
-				</td>
-				<td class="border border-black p-0">
-					<input
-						type="text"
-						inputmode="decimal"
-						name="temperature"
-						value={ c.Temperature }
-						hx-post={ fmt.Sprintf("/batches/%d/controls/%d", batchID, c.ID) }
-						hx-trigger="blur changed"
-						hx-swap="none"
-						class={ "w-full px-1 py-1 text-center font-mono text-xs font-semibold focus:outline-none focus:bg-slate-100 " + kvaNumCellClass(c.PasteurOut) }
-					/>
-				</td>
-				<td class="border border-black p-0">
-					<input
-						type="text"
-						inputmode="decimal"
-						name="ph"
-						value={ c.PH }
-						hx-post={ fmt.Sprintf("/batches/%d/controls/%d", batchID, c.ID) }
-						hx-trigger="blur changed"
-						hx-swap="none"
-						class={ "w-full px-1 py-1 text-center font-mono text-xs font-semibold focus:outline-none focus:bg-slate-100 " + kvaNumCellClass(c.PHOut) }
-					/>
-				</td>
-				<td class="border border-black bg-white p-0 text-center align-middle">
-					if c.Signature != "" {
-						<img src={ c.Signature } alt="Signatur" class="h-6 max-w-[95px] object-contain mx-auto"/>
-					} else {
-						<input
-							type="text"
-							name="operator_name"
-							value={ c.OperatorName }
-							hx-post={ fmt.Sprintf("/batches/%d/controls/%d", batchID, c.ID) }
-							hx-trigger="blur changed"
-							hx-swap="none"
-							class="w-full px-1 py-1 text-center text-xs font-semibold text-black bg-transparent focus:outline-none focus:bg-slate-100"
-						/>
-					}
-				</td>
-				<td class="border border-black bg-white p-0 text-center print:hidden">
-					<button
-						type="button"
-						hx-post={ fmt.Sprintf("/batches/%d/controls/%d/delete", batchID, c.ID) }
-						hx-target="#kva-controls-rows"
-						hx-swap="innerHTML"
-						hx-confirm="Ta bort denna kontrollrad?"
-						title="Ta bort rad"
-						class="w-full h-full px-1 py-1 text-slate-500 hover:text-red-700 font-bold"
-					>
-						×
-					</button>
-				</td>
-			</tr>
-		}
-	}
-}
-
-func kvaNumCellClass(out bool) string {
-	if out {
-		return "bg-red-100 text-red-900"
-	}
-	return "bg-transparent text-black"
 }

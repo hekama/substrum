@@ -13,12 +13,18 @@ Substrum is a lightweight, self-hosted MES/ERP web application for beverage manu
 - **Infrastructure:** Docker Compose (`db`, `app`, `nodered`).
 
 ## Directory Structure & Scope Rules
-- `app/` — Go application (`cmd/server/`, `views/`, `internal/`, `web/`, `static/`). Primary workspace for feature development.
+- `app/` — Go application (`cmd/server/`, `views/`, `templates/documents/`, `internal/`, `web/`, `static/`). Primary workspace for feature development.
+- `app/templates/documents/` — Standalone, human-editable A4 print/paper-mirror HTML templates (`kvalitetskontroll.html`, `tapprapport.html`) and `a4-base.css` rendered via Go's standard `html/template` inside an `<iframe>`. **STRICTLY LAYOUT-LOCKED** (see rule below).
 - `app/web/` — Source for standalone Lit Web Components (`npm run build` outputs to `app/static/js/components.js`).
 - `docs/SPEC.md` — Reference specification for domain rules and target features. Read-only unless business rules change.
 - `db/init/` — Database schema (`01_schema.sql`). **Do not modify** unless explicitly instructed; always inspect it before writing SQL queries to verify exact table and column names.
 - `migrate/` — Legacy MySQL-to-Postgres migration scripts. **Read-only / do not modify** unless explicitly asked.
 - `docker-compose.yml` — Inspect for environment variables (`DATABASE_URL`, `STORAGE_DIR`, `PORT`), do not change service topology without approval.
+
+## Strict Layout Lock (`templates/documents/`)
+- Files inside `app/templates/documents/` (runtime path `templates/documents/`) are **STRICTLY LAYOUT-LOCKED**.
+- AI agents must **NEVER** refactor, restyle, convert to `templ`, introduce Tailwind CSS classes, change table column widths, or alter A4 print geometry (`@page`, `.a4-sheet`, margins, borders) in `templates/documents/` unless the user explicitly asks to modify a specific document layout.
+- When adding new data fields to an existing paper-mirror document, **ONLY** bind `{{ .Field }}` into the designated cell without touching surrounding HTML structure, table geometry, or CSS.
 
 ## Coding Standards
 - **Idiomatic, minimal Go:** Keep handlers, queries, and templates small and readable. Avoid premature abstractions, unnecessary interfaces, or boilerplate layers.

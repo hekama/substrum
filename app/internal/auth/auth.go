@@ -354,7 +354,7 @@ func (s *Service) clearCookie(w http.ResponseWriter, name string) {
 
 func isPublicPath(path string) bool {
 	switch path {
-	case "/login", "/auth/google/login", "/auth/google/callback", "/logout", "/manifest.json", "/sw.js", "/healthz":
+	case "/login", "/auth/google/login", "/auth/google/callback", "/logout", "/manifest.json", "/sw.js", "/healthz", "/api/ingest":
 		return true
 	}
 	return strings.HasPrefix(path, "/static/")

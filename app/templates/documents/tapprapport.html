@@ -1,0 +1,500 @@
+<!-- LOCKED LAYOUT: Do not refactor, restyle, or convert to Tailwind -->
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ lineHeading .Shift.Line }} — {{ .Shift.ShiftRef }}</title>
+  <link rel="stylesheet" href="/documents/a4-base.css">
+  <style>
+    @page {
+      size: A4 landscape;
+      margin: 10mm;
+    }
+  </style>
+  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  <script src="https://unpkg.com/htmx-ext-sse@2.2.2/sse.js"></script>
+</head>
+<body>
+  <main
+    class="a4-sheet a4-sheet--landscape"
+    hx-ext="sse"
+    sse-connect="/shifts/{{ .Shift.ID }}/events"
+  >
+    <div
+      id="tapprapport-content"
+      hx-get="/documents/tapprapport/{{ .Shift.ID }}/body"
+      hx-trigger="sse:shift-updated"
+      hx-swap="innerHTML"
+    >
+      {{ template "tapprapport-body" . }}
+    </div>
+  </main>
+</body>
+</html>
+
+{{- define "tapprapport-body" }}
+<datalist id="staff-list">
+  {{- range .StaffNames }}
+  <option value="{{ . }}"></option>
+  {{- end }}
+</datalist>
+
+<!-- Övre block: Bemanning | Rubrik, Datum & Uppstartskontroller | Bäst före -->
+<table class="layout-table">
+  <tbody>
+    <tr>
+      <!-- Bemanning -->
+      <td style="width: 24%;">
+        <div class="section-caption">Substrum · Bemanning</div>
+        <table class="doc-table doc-table--fixed">
+          <colgroup>
+            <col style="width: 30%;">
+            <col style="width: 70%;">
+          </colgroup>
+          <tbody>
+            <tr>
+              <td class="label">P01:</td>
+              <td class="cell-input">
+                <input type="text" name="crew_p01" list="staff-list" value="{{ .Shift.Crew.P01 }}" hx-post="/shifts/{{ .Shift.ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control">
+              </td>
+            </tr>
+            <tr>
+              <td class="label">P02:</td>
+              <td class="cell-input">
+                <input type="text" name="crew_p02" list="staff-list" value="{{ .Shift.Crew.P02 }}" hx-post="/shifts/{{ .Shift.ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control">
+              </td>
+            </tr>
+            <tr>
+              <td class="label">P03:</td>
+              <td class="cell-input">
+                <input type="text" name="crew_p03" list="staff-list" value="{{ .Shift.Crew.P03 }}" hx-post="/shifts/{{ .Shift.ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control">
+              </td>
+            </tr>
+            <tr>
+              <td class="label">P04:</td>
+              <td class="cell-input">
+                <input type="text" name="crew_p04" list="staff-list" value="{{ .Shift.Crew.P04 }}" hx-post="/shifts/{{ .Shift.ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control">
+              </td>
+            </tr>
+            <tr>
+              <td class="label">Mix:</td>
+              <td class="cell-input">
+                <input type="text" name="crew_mixer" list="staff-list" value="{{ .Shift.Crew.Mixer }}" hx-post="/shifts/{{ .Shift.ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control">
+              </td>
+            </tr>
+            <tr>
+              <td class="label">Truck:</td>
+              <td class="cell-input">
+                <input type="text" name="crew_warehouse" list="staff-list" value="{{ .Shift.Crew.Warehouse }}" hx-post="/shifts/{{ .Shift.ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control">
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </td>
+
+      <td class="layout-gap"></td>
+
+      <!-- Rubrik, Datum & 6 Uppstartskontroller -->
+      <td style="width: 50%;" class="text-center">
+        <h1 class="doc-title" style="margin-bottom: 6px;">{{ lineHeading .Shift.Line }}</h1>
+
+        <table class="doc-table" style="width: auto; margin: 0 auto 8px auto;">
+          <tbody>
+            <tr>
+              <td class="label" style="padding: 3px 10px;">Datum</td>
+              <td class="mono semibold" style="padding: 3px 10px;">{{ formatSlashDate .Shift.Date }}</td>
+              <td class="readonly semibold" style="padding: 3px 10px;">Skift: {{ valOrDash .Shift.ShiftType }}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <table class="doc-table doc-table--fixed doc-table--compact">
+          <thead>
+            <tr>
+              <th>CIP</th>
+              <th>Klorskum</th>
+              <th>Fyllhöjd</th>
+              <th>Datum</th>
+              <th>Rinser</th>
+              <th>Brixkal.</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="cell-input">
+                <select name="chk_cip" hx-post="/shifts/{{ .Shift.ID }}/update" hx-trigger="change" hx-swap="none" class="cell-control cell-control--center {{ okSelectClass .Shift.Checklist.CIPCheck }}">
+                  <option value=""{{ if eq .Shift.Checklist.CIPCheck "" }} selected{{ end }}></option>
+                  <option value="OK"{{ if eq .Shift.Checklist.CIPCheck "OK" }} selected{{ end }}>OK</option>
+                  <option value="EJ OK"{{ if isEjOk .Shift.Checklist.CIPCheck }} selected{{ end }}>EJ OK</option>
+                </select>
+              </td>
+              <td class="cell-input">
+                <select name="chk_des_filler" hx-post="/shifts/{{ .Shift.ID }}/update" hx-trigger="change" hx-swap="none" class="cell-control cell-control--center {{ okSelectClass .Shift.Checklist.DesFiller }}">
+                  <option value=""{{ if eq .Shift.Checklist.DesFiller "" }} selected{{ end }}></option>
+                  <option value="OK"{{ if eq .Shift.Checklist.DesFiller "OK" }} selected{{ end }}>OK</option>
+                  <option value="EJ OK"{{ if isEjOk .Shift.Checklist.DesFiller }} selected{{ end }}>EJ OK</option>
+                </select>
+              </td>
+              <td class="cell-input">
+                <select name="chk_fill_level" hx-post="/shifts/{{ .Shift.ID }}/update" hx-trigger="change" hx-swap="none" class="cell-control cell-control--center {{ okSelectClass .Shift.Checklist.FillLevel }}">
+                  <option value=""{{ if eq .Shift.Checklist.FillLevel "" }} selected{{ end }}></option>
+                  <option value="OK"{{ if eq .Shift.Checklist.FillLevel "OK" }} selected{{ end }}>OK</option>
+                  <option value="EJ OK"{{ if isEjOk .Shift.Checklist.FillLevel }} selected{{ end }}>EJ OK</option>
+                </select>
+              </td>
+              <td class="cell-input">
+                <select name="chk_date_marker" hx-post="/shifts/{{ .Shift.ID }}/update" hx-trigger="change" hx-swap="none" class="cell-control cell-control--center {{ okSelectClass .Shift.Checklist.DateMarker }}">
+                  <option value=""{{ if eq .Shift.Checklist.DateMarker "" }} selected{{ end }}></option>
+                  <option value="OK"{{ if eq .Shift.Checklist.DateMarker "OK" }} selected{{ end }}>OK</option>
+                  <option value="EJ OK"{{ if isEjOk .Shift.Checklist.DateMarker }} selected{{ end }}>EJ OK</option>
+                </select>
+              </td>
+              <td class="cell-input">
+                <select name="chk_rinser_type" hx-post="/shifts/{{ .Shift.ID }}/update" hx-trigger="change" hx-swap="none" class="cell-control cell-control--center {{ okSelectClass .Shift.Checklist.RinserType }}">
+                  <option value=""{{ if eq .Shift.Checklist.RinserType "" }} selected{{ end }}></option>
+                  <option value="OK"{{ if eq .Shift.Checklist.RinserType "OK" }} selected{{ end }}>OK</option>
+                  <option value="EJ OK"{{ if isEjOk .Shift.Checklist.RinserType }} selected{{ end }}>EJ OK</option>
+                </select>
+              </td>
+              <td class="cell-input">
+                <select name="chk_refractometer" hx-post="/shifts/{{ .Shift.ID }}/update" hx-trigger="change" hx-swap="none" class="cell-control cell-control--center {{ okSelectClass .Shift.Checklist.Refractometer }}">
+                  <option value=""{{ if eq .Shift.Checklist.Refractometer "" }} selected{{ end }}></option>
+                  <option value="OK"{{ if eq .Shift.Checklist.Refractometer "OK" }} selected{{ end }}>OK</option>
+                  <option value="EJ OK"{{ if isEjOk .Shift.Checklist.Refractometer }} selected{{ end }}>EJ OK</option>
+                </select>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </td>
+
+      <td class="layout-gap"></td>
+
+      <!-- Bäst före översikt -->
+      <td style="width: 24%;">
+        <div class="section-caption">Bäst före</div>
+        <table class="doc-table doc-table--fixed">
+          <thead>
+            <tr>
+              <th style="width: 42%;">Artikelnr</th>
+              <th style="width: 58%;">Bäst före datum</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{- if eq (len .Batches) 0 }}
+            <tr>
+              <td class="text-center muted">–</td>
+              <td class="text-center muted">–</td>
+            </tr>
+            {{- else }}
+            {{- range .Batches }}
+            <tr>
+              <td class="text-center mono">{{ valOrDash .BancoArt }}</td>
+              <td class="text-center mono">{{ formatSlashDate .BestBefore }}</td>
+            </tr>
+            {{- end }}
+            {{- end }}
+          </tbody>
+        </table>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- Produktionstabell -->
+<table class="doc-table doc-table--compact">
+  <thead>
+    <tr>
+      <th colspan="4" class="text-left">Produktion</th>
+      <th>Räknev.</th>
+      <th></th>
+      <th>Räknev.</th>
+      <th colspan="2">Tomburk</th>
+      <th colspan="2">Fullgods &gt; Lager</th>
+      <th rowspan="2">Pall</th>
+      <th rowspan="2">HL in</th>
+      <th rowspan="2">Lukt, smak, utseende</th>
+    </tr>
+    <tr>
+      <th class="subhead">Art.nr</th>
+      <th class="subhead text-left">Sort</th>
+      <th class="subhead">Batchnr</th>
+      <th class="subhead">Start</th>
+      <th class="subhead">Start</th>
+      <th class="subhead">Stopp</th>
+      <th class="subhead">Tappmaskin</th>
+      <th class="subhead">Pall</th>
+      <th class="subhead">Lager</th>
+      <th class="subhead">Pall</th>
+      <th class="subhead">Kolli</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{- if eq (len .Batches) 0 }}
+    <tr>
+      <td colspan="14" class="text-center muted italic" style="padding: 12px 6px;">
+        Inga batcher har startats på detta skift ännu.
+      </td>
+    </tr>
+    {{- else }}
+    {{- range .Batches }}
+    <tr>
+      <td class="text-center mono nowrap">{{ valOrDash .BancoArt }}</td>
+      <td class="truncate" style="max-width: 170px;" title="{{ .ArticleName }}">
+        <a href="/batches/{{ .ID }}?view=a4" target="_top" class="doc-link">{{ valOrDash .ArticleName }}</a>
+      </td>
+      <td class="text-center mono nowrap">{{ .BatchNumber }}</td>
+      <td class="text-center mono nowrap">{{ valOrDash .StartTime }}</td>
+      <td class="cell-input" style="width: 62px;">
+        <input type="number" name="start_count" value="{{ .StartCount }}" hx-post="/batches/{{ .ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control cell-control--center cell-control--mono">
+      </td>
+      <td class="text-center mono nowrap">{{ valOrDash .StopTime }}</td>
+      <td class="cell-input" style="width: 72px;">
+        <input type="number" name="stop_count" value="{{ .StopCount }}" hx-post="/batches/{{ .ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control cell-control--right cell-control--mono">
+      </td>
+      <td class="cell-input" style="width: 44px;">
+        <input type="number" name="empties_pallets" value="{{ .EmptiesPallets }}" hx-post="/batches/{{ .ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control cell-control--center cell-control--mono">
+      </td>
+      <td class="cell-input" style="width: 44px;">
+        <input type="number" name="empties_layers" value="{{ .EmptiesLayers }}" hx-post="/batches/{{ .ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control cell-control--center cell-control--mono">
+      </td>
+      <td class="cell-input" style="width: 44px;">
+        <input type="number" name="product_pallets" value="{{ .ProductPallets }}" hx-post="/batches/{{ .ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control cell-control--center cell-control--mono">
+      </td>
+      <td class="cell-input" style="width: 44px;">
+        <input type="number" name="product_dfps" value="{{ .ProductDfps }}" hx-post="/batches/{{ .ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control cell-control--center cell-control--mono">
+      </td>
+      <td class="cell-input" style="width: 50px;">
+        <input type="text" name="pallet_type" value="{{ .PalletType }}" hx-post="/batches/{{ .ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control cell-control--center">
+      </td>
+      <td class="cell-input" style="width: 50px;">
+        <input type="text" inputmode="decimal" name="liquid_amount" value="{{ .LiquidAmount }}" placeholder="–" hx-post="/batches/{{ .ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control cell-control--center cell-control--mono">
+      </td>
+      <td class="text-center">{{ valOrDash .FirstQualitySummary }}</td>
+    </tr>
+    {{- end }}
+    {{- end }}
+    <tr>
+      <td colspan="6" class="summary-label">Summa producerat</td>
+      <td class="text-right mono bold">{{ formatIntSV .TotalProduced }}</td>
+      <td colspan="7" class="summary-blank"></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- Avvikelser + Kalibrering Brixmätare -->
+<table class="layout-table">
+  <tbody>
+    <tr>
+      <td style="width: 66%;">
+        <table class="doc-table" style="margin-bottom: 0;">
+          <thead>
+            <tr>
+              <th colspan="5" class="text-left">Avvikelser</th>
+            </tr>
+            <tr>
+              <th class="subhead" style="width: 82px;">Artikelnr</th>
+              <th class="subhead text-left">Orsak</th>
+              <th class="subhead" style="width: 82px;">Antal Burk</th>
+              <th class="subhead" style="width: 100px;">Underskrift</th>
+              <th class="subhead no-print" style="width: 26px;"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {{- if eq (len .Deviations) 0 }}
+            <tr>
+              <td colspan="5" class="text-center muted italic" style="padding: 10px 6px;">
+                Inga avvikelser registrerade
+              </td>
+            </tr>
+            {{- else }}
+            {{- $shiftID := .Shift.ID }}
+            {{- range .Deviations }}
+            <tr>
+              <td class="text-center mono">{{ valOrDash .BancoArt }}</td>
+              <td>{{ .Description }}</td>
+              <td class="text-center mono">{{ valOrDash .Amount }}</td>
+              <td class="text-center">
+                {{- if .Signature }}
+                <img {{ safeDataSVGAttr .Signature }} alt="Signatur" class="sig-img">
+                {{- else }}
+                {{ valOrDash .SignedBy }}
+                {{- end }}
+              </td>
+              <td class="cell-input text-center no-print">
+                <button
+                  type="button"
+                  class="btn-delete"
+                  hx-post="/shifts/{{ $shiftID }}/deviations/{{ .ID }}/delete"
+                  hx-target="#tapprapport-content"
+                  hx-swap="innerHTML"
+                  title="Ta bort avvikelse"
+                >×</button>
+              </td>
+            </tr>
+            {{- end }}
+            {{- end }}
+          </tbody>
+        </table>
+
+        <!-- Snabbformulär för ny avvikelse (döljs vid utskrift) -->
+        <form
+          hx-post="/shifts/{{ .Shift.ID }}/deviations"
+          hx-target="#tapprapport-content"
+          hx-swap="innerHTML"
+          class="no-print"
+        >
+          <table class="quick-form">
+            <tbody>
+              <tr>
+                <td style="width: 16%;">
+                  <input name="banco_art" type="text" placeholder="Art.nr" class="quick-input mono">
+                </td>
+                <td style="width: 44%;">
+                  <input name="description" type="text" required placeholder="Ny avvikelse / orsak..." class="quick-input">
+                </td>
+                <td style="width: 16%;">
+                  <input name="amount" type="number" placeholder="Antal" class="quick-input mono">
+                </td>
+                <td style="width: 16%;">
+                  <input name="signed_by" type="text" list="staff-list" placeholder="Sign." class="quick-input">
+                </td>
+                <td style="width: 8%;">
+                  <button type="submit" class="quick-submit">+</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </form>
+      </td>
+
+      <td class="layout-gap"></td>
+
+      <td style="width: 33%;">
+        <table class="doc-table doc-table--fixed" style="margin-bottom: 0;">
+          <thead>
+            <tr>
+              <th colspan="2">Kalibrering Brixmätare</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="cell-input" style="width: 50%;">
+                <select
+                  name="brix_cal_status"
+                  hx-post="/shifts/{{ .Shift.ID }}/update"
+                  hx-trigger="change"
+                  hx-swap="none"
+                  class="cell-control cell-control--center {{ okSelectClass .Shift.BrixCal.Status }}"
+                >
+                  <option value=""{{ if eq .Shift.BrixCal.Status "" }} selected{{ end }}></option>
+                  <option value="OK"{{ if eq .Shift.BrixCal.Status "OK" }} selected{{ end }}>OK</option>
+                  <option value="EJ OK"{{ if isEjOk .Shift.BrixCal.Status }} selected{{ end }}>EJ OK</option>
+                </select>
+              </td>
+              <td class="cell-input" style="width: 50%;">
+                <input
+                  type="text"
+                  name="brix_cal_sign"
+                  list="staff-list"
+                  value="{{ .Shift.BrixCal.Signature }}"
+                  placeholder="Sign."
+                  hx-post="/shifts/{{ .Shift.ID }}/update"
+                  hx-trigger="blur changed"
+                  hx-swap="none"
+                  class="cell-control cell-control--center"
+                >
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- Stopporsaker + Avvikelser Burkkörning -->
+<table class="layout-table" style="margin-bottom: 0;">
+  <tbody>
+    <tr>
+      <td style="width: 66%;">
+        <table class="doc-table" style="margin-bottom: 0;">
+          <thead>
+            <tr>
+              <th colspan="6" class="text-left">Stopporsaker</th>
+            </tr>
+            <tr>
+              <th class="subhead" style="width: 72px;">Art.nr</th>
+              <th class="subhead text-left" style="width: 115px;">Maskin</th>
+              <th class="subhead text-left">Orsak</th>
+              <th class="subhead" style="width: 72px;">Klockslag</th>
+              <th class="subhead" style="width: 60px;">Tid (min)</th>
+              <th class="subhead" style="width: 85px;">Stopptyp</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{- if eq (len .Stops) 0 }}
+            <tr>
+              <td colspan="6" class="text-center muted italic" style="padding: 10px 6px;">
+                Inga stopp loggade på detta skift
+              </td>
+            </tr>
+            {{- else }}
+            {{- range .Stops }}
+            <tr>
+              <td class="text-center mono">{{ valOrDash .BancoArt }}</td>
+              <td>{{ valOrDash .MachineName }}</td>
+              <td>{{ valOrDash .Reason }}</td>
+              <td class="text-center mono">{{ valOrDash .StartTime }}</td>
+              <td class="text-center mono">
+                {{- if .Active }}
+                <span class="status-active">Pågår</span>
+                {{- else }}
+                {{ valOrDash .DurationMin }}
+                {{- end }}
+              </td>
+              <td class="text-center">{{ valOrDash .StopType }}</td>
+            </tr>
+            {{- end }}
+            {{- end }}
+          </tbody>
+        </table>
+      </td>
+
+      <td class="layout-gap"></td>
+
+      <td style="width: 33%;">
+        <table class="doc-table doc-table--fixed" style="margin-bottom: 0;">
+          <thead>
+            <tr>
+              <th colspan="3">Avvikelser Burkkörning</th>
+            </tr>
+            <tr>
+              <th class="subhead">Art.nr</th>
+              <th class="subhead">Tomburk &gt; Datum</th>
+              <th class="subhead">Datum &gt; Pallmärk</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{- if eq (len .Batches) 0 }}
+            <tr>
+              <td colspan="3" class="text-center muted" style="padding: 10px 6px;">–</td>
+            </tr>
+            {{- else }}
+            {{- range .Batches }}
+            {{- $disc := canDiscrepancies . }}
+            <tr>
+              <td class="text-center mono">{{ valOrDash .BancoArt }}</td>
+              <td class="text-center mono">{{ $disc.EmptiesToDate }}</td>
+              <td class="text-center mono">{{ $disc.DateToPallet }}</td>
+            </tr>
+            {{- end }}
+            {{- end }}
+          </tbody>
+        </table>
+      </td>
+    </tr>
+  </tbody>
+</table>
+{{- end }}

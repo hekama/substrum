@@ -322,41 +322,26 @@ func TestPhase1ViewsRender(t *testing.T) {
 		}
 	}
 
-	// 2. KVA-03-01 (A4) View
+	// 2. KVA-03-01 (A4) Iframe Host View
 	var kvaBuf bytes.Buffer
 	if err := views.BatchPage(batch, controls, []string{"Arne Hamberg"}, "a4").Render(context.Background(), &kvaBuf); err != nil {
 		t.Fatalf("render KVA view: %v", err)
 	}
 	kvaHTML := kvaBuf.String()
 	for _, want := range []string{
-		`Dokument: KVA-03-01`,
-		`Version 2, Gäller från 2025-09-17`,
-		`Kontroll Tappning`,
-		`margin: 22mm 12mm 10mm 12mm`,
-		`hx-post="/batches/30/controls/quick-add"`,
-		`hx-post="/batches/30/update"`,
-		`hx-post="/batches/30/controls/2"`,
-		`window.print()`,
-		`data:image/svg+xml;utf8,%3Csvg%3E%3C/svg%3E`,
-		`kva-page w-[297mm] min-h-[210mm] mx-auto bg-white text-black`,
-		`-webkit-calendar-picker-indicator`,
-		`appearance: none !important`,
+		`id="doc-preview"`,
+		`src="/documents/kvalitetskontroll/30"`,
+		`href="/documents/kvalitetskontroll/30"`,
+		`contentWindow.print()`,
+		`Skriv ut / PDF`,
+		`Fryst recept &amp; inställningar`,
 	} {
 		if !strings.Contains(kvaHTML, want) {
-			t.Errorf("KVA HTML missing %q", want)
-		}
-	}
-	if sheetIdx := strings.Index(kvaHTML, `class="kva-page `); sheetIdx >= 0 {
-		sheetHTML := kvaHTML[sheetIdx:]
-		if endIdx := strings.Index(sheetHTML, `</main>`); endIdx > 0 {
-			sheetHTML = sheetHTML[:endIdx]
-		}
-		if strings.Contains(sheetHTML, "dark:") {
-			t.Errorf("KVA-03-01 A4 sheet must remain locked to white paper/black text without dark: classes")
+			t.Errorf("KVA host HTML missing %q", want)
 		}
 	}
 
-	// 3. Tappningsrapport (Shift A4 View)
+	// 3. Tappningsrapport (Shift A4 Iframe Host View)
 	var tappBuf bytes.Buffer
 	tappData := views.TappningsRapportData{
 		Shift: views.ShiftSummary{
@@ -378,15 +363,15 @@ func TestPhase1ViewsRender(t *testing.T) {
 	}
 	tappHTML := tappBuf.String()
 	for _, want := range []string{
-		`Tappningsrapport B01 Burklinjen`,
-		`sse-connect="/shifts/10/events"`,
-		`hx-trigger="sse:shift-updated"`,
-		`Kalibrering Brixmätare`,
-		`Stopporsaker`,
-		`Avvikelser Burkkörning`,
+		`id="doc-preview"`,
+		`src="/documents/tapprapport/10"`,
+		`href="/documents/tapprapport/10"`,
+		`contentWindow.print()`,
+		`Skriv ut / PDF`,
+		`Skiftref: 261224-B01-FM`,
 	} {
 		if !strings.Contains(tappHTML, want) {
-			t.Errorf("Tappningsrapport HTML missing %q", want)
+			t.Errorf("Tappningsrapport host HTML missing %q", want)
 		}
 	}
 

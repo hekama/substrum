@@ -177,6 +177,14 @@ type MachineOption struct {
 	Name     string
 }
 
+type MachineEventRow struct {
+	ID        int64
+	MachineID string
+	EventType string
+	Payload   string
+	CreatedAt string
+}
+
 type BomModalData struct {
 	Title              string
 	Subtitle           string

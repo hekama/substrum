@@ -53,6 +53,11 @@ func main() {
 		log.Fatalf("start PostgreSQL listener: %v", err)
 	}
 
+	broker := events.NewBroker()
+	if err := broker.StartPostgresListener(appCtx, databaseURL); err != nil {
+		log.Fatalf("start PostgreSQL broker listener: %v", err)
+	}
+
 	port := envOrDefault("PORT", "8080")
 	authCfg := auth.ConfigFromEnv(port)
 	authStore := auth.NewPostgresStore(pool)
@@ -73,9 +78,13 @@ func main() {
 	registerPWARoutes(mux, "static")
 	authSvc.RegisterRoutes(mux)
 
+	docs := newDocumentRenderer("")
+
+	registerIngestRoutes(mux, pool, broker, os.Getenv("INGEST_API_KEY"))
+	registerDocumentRoutes(mux, pool, docs)
 	registerArticleRoutes(mux, pool, hub)
 	registerPlanningRoutes(mux, pool, hub)
-	registerBatchRoutes(mux, pool, hub)
+	registerBatchRoutes(mux, pool, hub, docs)
 	registerStaffRoutes(mux, pool, hub)
 
 	addr := ":" + port

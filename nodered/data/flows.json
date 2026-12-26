@@ -1,0 +1,61 @@
+[
+    {
+        "id": "f02c45db0216b86a",
+        "type": "tab",
+        "label": "Flow 1",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "49066da3983f6247",
+        "type": "inject",
+        "z": "f02c45db0216b86a",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 300,
+        "y": 480,
+        "wires": [
+            [
+                "69bd93a585fefd09"
+            ]
+        ]
+    },
+    {
+        "id": "69bd93a585fefd09",
+        "type": "http request",
+        "z": "f02c45db0216b86a",
+        "name": "",
+        "method": "GET",
+        "ret": "txt",
+        "paytoqs": "ignore",
+        "url": "http://app:8080/api/ingest",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 550,
+        "y": 480,
+        "wires": [
+            []
+        ]
+    }
+]

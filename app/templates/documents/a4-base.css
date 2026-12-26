@@ -1,0 +1,450 @@
+/* LOCKED LAYOUT: Do not refactor, restyle, or convert to Tailwind */
+
+@page {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
+@page landscape {
+  size: A4 landscape;
+  margin: 10mm;
+}
+
+@page kva-landscape {
+  size: A4 landscape;
+  margin: 22mm 12mm 10mm 12mm;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  color-scheme: light;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 11px;
+  line-height: 1.3;
+  color: #000000;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+@media screen {
+  body {
+    background-color: #e2e8f0;
+    padding: 16px;
+  }
+}
+
+.a4-sheet {
+  width: 210mm;
+  min-height: 297mm;
+  margin: 0 auto;
+  padding: 10mm;
+  background-color: #ffffff;
+  color: #000000;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.14);
+}
+
+.a4-sheet--landscape {
+  width: 297mm;
+  min-height: 210mm;
+  padding: 10mm;
+  page: landscape;
+}
+
+.a4-sheet--kva {
+  width: 297mm;
+  min-height: 210mm;
+  padding: 22mm 12mm 10mm 12mm;
+  page: kva-landscape;
+}
+
+/* Simple layout tables (no flexbox/grid frameworks) */
+table.layout-table {
+  width: 100%;
+  border-collapse: collapse;
+  border: 0;
+  margin: 0 0 8px 0;
+}
+
+table.layout-table > tbody > tr > td {
+  border: 0;
+  padding: 0;
+  vertical-align: top;
+}
+
+td.layout-gap {
+  width: 10px;
+}
+
+/* Standard printable black-and-white form tables */
+table.doc-table {
+  width: 100%;
+  border-collapse: collapse;
+  border: 1px solid #000000;
+  margin: 0 0 8px 0;
+  font-size: 11px;
+}
+
+table.doc-table--fixed {
+  table-layout: fixed;
+}
+
+table.doc-table--compact {
+  font-size: 10px;
+}
+
+table.doc-table th,
+table.doc-table td {
+  border: 1px solid #000000;
+  padding: 3px 5px;
+  vertical-align: middle;
+  color: #000000;
+}
+
+table.doc-table th {
+  background-color: #e5e7eb;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-align: center;
+}
+
+table.doc-table th.subhead {
+  background-color: #f3f4f6;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+table.doc-table td.label {
+  background-color: #e5e7eb;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+table.doc-table td.sublabel {
+  background-color: #f3f4f6;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-align: center;
+}
+
+table.doc-table td.readonly {
+  background-color: #f8fafc;
+}
+
+table.doc-table td.cell-input {
+  padding: 0;
+  background-color: #ffffff;
+}
+
+table.doc-table.striped tbody tr:nth-child(even) td {
+  background-color: #f9fafb;
+}
+
+table.doc-table td.summary-label {
+  border: 0;
+  text-align: right;
+  font-weight: 700;
+  padding: 4px 6px;
+}
+
+table.doc-table td.summary-blank {
+  border: 0;
+}
+
+/* Typography and alignment helpers */
+.doc-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #000000;
+}
+
+.doc-subtitle {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #1f2937;
+}
+
+.doc-meta {
+  font-size: 9.5px;
+  line-height: 1.35;
+  color: #000000;
+}
+
+.section-caption {
+  font-size: 10px;
+  font-weight: 700;
+  margin: 0 0 3px 0;
+  color: #000000;
+}
+
+.hint {
+  display: block;
+  font-size: 8.5px;
+  font-weight: 400;
+  color: #374151;
+}
+
+.mono {
+  font-family: "Courier New", Courier, monospace;
+}
+
+.bold {
+  font-weight: 700;
+}
+
+.semibold {
+  font-weight: 600;
+}
+
+.italic {
+  font-style: italic;
+}
+
+.muted {
+  color: #4b5563;
+}
+
+.text-center {
+  text-align: center;
+}
+
+.text-right {
+  text-align: right;
+}
+
+.text-left {
+  text-align: left;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-link {
+  color: #000000;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.doc-link:hover {
+  text-decoration: underline;
+}
+
+/* Inline editable cell controls (print like plain form values) */
+.cell-control {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  margin: 0;
+  padding: 3px 4px;
+  background-color: transparent;
+  color: #000000;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  outline: none;
+}
+
+.cell-control:focus {
+  background-color: #f1f5f9;
+}
+
+.cell-control--center {
+  text-align: center;
+}
+
+.cell-control--right {
+  text-align: right;
+}
+
+.cell-control--mono {
+  font-family: "Courier New", Courier, monospace;
+}
+
+.cell-control--ok {
+  color: #065f46;
+}
+
+.cell-control--fail {
+  background-color: #fee2e2;
+  color: #991b1b;
+}
+
+.cell-alert {
+  background-color: #fee2e2 !important;
+  color: #991b1b !important;
+}
+
+.status-active {
+  color: #991b1b;
+  font-weight: 700;
+}
+
+/* Signatures */
+.sig-img {
+  display: block;
+  height: 24px;
+  max-width: 95px;
+  margin: 0 auto;
+  object-fit: contain;
+}
+
+/* Interactive screen-only controls (hidden on print) */
+.add-row-bar {
+  margin-top: 6px;
+}
+
+.btn-add {
+  display: inline-block;
+  width: 28px;
+  height: 28px;
+  line-height: 26px;
+  text-align: center;
+  border: 1px solid #0f766e;
+  border-radius: 4px;
+  background-color: #0f766e;
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.btn-add:hover {
+  background-color: #115e59;
+}
+
+.add-row-hint {
+  margin-left: 6px;
+  font-size: 11px;
+  color: #475569;
+  vertical-align: middle;
+}
+
+.btn-delete {
+  display: block;
+  width: 100%;
+  border: 0;
+  padding: 3px 4px;
+  background: transparent;
+  color: #64748b;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-delete:hover {
+  color: #b91c1c;
+}
+
+table.quick-form {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 4px 0;
+  margin: 4px -4px 0 -4px;
+}
+
+table.quick-form td {
+  border: 0;
+  padding: 0;
+}
+
+.quick-input {
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid #94a3b8;
+  border-radius: 3px;
+  font-family: inherit;
+  font-size: 11px;
+  color: #000000;
+  background-color: #ffffff;
+}
+
+.quick-submit {
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid #0f172a;
+  border-radius: 3px;
+  background-color: #0f172a;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Print reset: pure A4 sheet with zero browser chrome or shadows */
+@media print {
+  html,
+  body {
+    background-color: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
+  }
+
+  .a4-sheet,
+  .a4-sheet--landscape,
+  .a4-sheet--kva {
+    width: auto !important;
+    min-height: 0 !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  a.doc-link {
+    color: #000000 !important;
+    text-decoration: none !important;
+  }
+
+  input[type="time"]::-webkit-calendar-picker-indicator,
+  input[type="date"]::-webkit-calendar-picker-indicator,
+  input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    display: none !important;
+    -webkit-appearance: none !important;
+  }
+
+  input[type="number"] {
+    -moz-appearance: textfield !important;
+    appearance: textfield !important;
+  }
+
+  select {
+    -webkit-appearance: none !important;
+    -moz-appearance: none !important;
+    appearance: none !important;
+    background-image: none !important;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: transparent !important;
+  }
+}
