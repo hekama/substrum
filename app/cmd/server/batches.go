@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"substrum/internal/auth"
 	"substrum/internal/events"
 	"substrum/internal/production"
 	"substrum/views"
@@ -63,6 +65,11 @@ func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			log.Printf("load workspace (%s): %v", line, err)
 			http.Error(w, "Databasfel vid laddning av Batchlogg", http.StatusInternalServerError)
 			return
+		}
+		if u, ok := auth.UserFromContext(r.Context()); ok && u.IsAdminUser() {
+			if dbg, dbgErr := queryLatestMachineDebug(r.Context(), pool); dbgErr == nil {
+				data.MachineDebug = dbg
+			}
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if err := views.BatchesWorkspace(data).Render(r.Context(), w); err != nil {
@@ -277,7 +284,72 @@ func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			http.Error(w, "Kunde inte spara ändring", http.StatusInternalServerError)
 			return
 		}
+		if redir := strings.TrimSpace(r.PostForm.Get("redirect")); redir != "" && strings.HasPrefix(redir, "/") {
+			http.Redirect(w, r, redir, http.StatusSeeOther)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
+	})
+
+	// Live odometer delta for a batch (used when reopening timkontroll form without full page reload)
+	mux.HandleFunc("GET /batches/{id}/odometer", func(w http.ResponseWriter, r *http.Request) {
+		batchID, err := parseBatchIDPath(r)
+		if err != nil {
+			http.Error(w, "Ogiltigt batch-ID", http.StatusBadRequest)
+			return
+		}
+		var line string
+		var startCount, endCount *int64
+		var displayStartCount int64
+		err = pool.QueryRow(
+			r.Context(),
+			`SELECT COALESCE(line, extra->>'Line', ''), start_count, end_count, display_start_count
+			 FROM batches WHERE id = $1`,
+			batchID,
+		).Scan(&line, &startCount, &endCount, &displayStartCount)
+		if errors.Is(err, pgx.ErrNoRows) {
+			http.Error(w, "Batch hittades inte", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			log.Printf("query batch odometer %d: %v", batchID, err)
+			http.Error(w, "Databasfel", http.StatusInternalServerError)
+			return
+		}
+		var latest *int64
+		if endCount == nil {
+			latest, err = GetLatestTotalCans(r.Context(), pool, line)
+			if err != nil {
+				log.Printf("get latest total_cans (%s): %v", line, err)
+			}
+		}
+		odo := computeOdometer(displayStartCount, startCount, endCount, latest)
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(odo)
+	})
+
+	// Live HTMX partial for active batch card (Antal + progress bar + live Brix from machine_events)
+	mux.HandleFunc("GET /partials/batches/{id}/live-status", func(w http.ResponseWriter, r *http.Request) {
+		batchID, err := parseBatchIDPath(r)
+		if err != nil {
+			http.Error(w, "Ogiltigt batch-ID", http.StatusBadRequest)
+			return
+		}
+		batch, err := queryBatchDetail(r.Context(), pool, batchID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			http.Error(w, "Batch hittades inte", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			log.Printf("query batch live status %d: %v", batchID, err)
+			http.Error(w, "Databasfel", http.StatusInternalServerError)
+			return
+		}
+		status := loadBatchLiveStatus(r.Context(), pool, batch, nil)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if err := views.ActiveBatchLiveStatusContent(status).Render(r.Context(), w); err != nil {
+			log.Printf("render batch live status %d: %v", batchID, err)
+		}
 	})
 
 	// Handover vs. Finish batch
@@ -413,7 +485,7 @@ func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 		renderControlsFragment(w, r, docs, batch, "a4", controls)
 	})
 
-	// On-blur HTMX update of an existing control row in KVA-03-01
+	// Update an existing control row (on-blur in KVA-03-01 or inline edit form in Mobile/Batchlogg)
 	mux.HandleFunc("POST /batches/{id}/controls/{controlId}", func(w http.ResponseWriter, r *http.Request) {
 		batchID, err := parseBatchIDPath(r)
 		if err != nil {
@@ -434,10 +506,24 @@ func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("view")), "mobile") {
+			batch, err := queryBatchDetail(r.Context(), pool, batchID)
+			if err != nil {
+				http.Error(w, "Batch hittades inte", http.StatusNotFound)
+				return
+			}
+			controls, err := queryBatchControls(r.Context(), pool, batch, true)
+			if err != nil {
+				http.Error(w, "Databasfel", http.StatusInternalServerError)
+				return
+			}
+			renderControlsFragment(w, r, docs, batch, "mobile", controls)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	// Delete a control row from KVA-03-01
+	// Delete a control row (KVA-03-01 or Mobile/Batchlogg)
 	mux.HandleFunc("POST /batches/{id}/controls/{controlId}/delete", func(w http.ResponseWriter, r *http.Request) {
 		batchID, err := parseBatchIDPath(r)
 		if err != nil {
@@ -459,12 +545,17 @@ func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			http.Error(w, "Databasfel", http.StatusInternalServerError)
 			return
 		}
-		controls, err := queryBatchControls(r.Context(), pool, batch, false)
+		viewMode := "a4"
+		if rawView := strings.TrimSpace(r.URL.Query().Get("view")); rawView != "" {
+			viewMode = normalizeViewMode(rawView)
+		}
+		newestFirst := viewMode != "a4"
+		controls, err := queryBatchControls(r.Context(), pool, batch, newestFirst)
 		if err != nil {
 			http.Error(w, "Databasfel", http.StatusInternalServerError)
 			return
 		}
-		renderControlsFragment(w, r, docs, batch, "a4", controls)
+		renderControlsFragment(w, r, docs, batch, viewMode, controls)
 	})
 
 	// SSE stream for batch updates
@@ -569,20 +660,14 @@ func loadWorkspaceData(ctx context.Context, pool *pgxpool.Pool, selectedLine, ac
 		out.TotalFinishedBatches = totalFinished
 	}
 
-	// Keep live produced count up to date from controls and evaluate lid-change warning
+	// Keep live produced count & live Brix up to date from machine_events/controls and evaluate lid-change warning
 	if out.ActiveBatch != nil {
-		produced := out.ActiveBatch.StartCount
-		if p, _ := strconv.Atoi(strings.TrimSpace(out.ActiveBatch.ProducedUnits)); p > produced {
-			produced = p
+		live := loadBatchLiveStatus(ctx, pool, *out.ActiveBatch, out.ActiveControls)
+		out.ActiveBatch.LiveStatus = live
+		if live.Produced > 0 {
+			out.ActiveBatch.ProducedUnits = strconv.Itoa(live.Produced)
 		}
-		for _, c := range out.ActiveControls {
-			if ca, _ := strconv.Atoi(strings.TrimSpace(c.CurAmount)); ca > produced {
-				produced = ca
-			}
-		}
-		if produced > 0 {
-			out.ActiveBatch.ProducedUnits = strconv.Itoa(produced)
-		}
+		produced := live.Produced
 
 		var nextOrder *views.OrderRow
 		for i := range queued {
@@ -723,9 +808,21 @@ func startBatchFromForm(ctx context.Context, pool *pgxpool.Pool, line string, va
 		bbStr = production.CalculateBBF(now, snap.BBDays)
 	}
 
-	startCount, _ := strconv.Atoi(strings.TrimSpace(values.Get("start_count")))
-	if startCount < 0 {
-		startCount = 0
+	// Snapshot current machine odometer (total_cans) as batches.start_count (NULL if unavailable).
+	// Operator-facing display_start_count always starts at 0 for Part 1 (unless explicitly specified).
+	odometerStart, odoErr := GetLatestTotalCans(ctx, tx, line)
+	if odoErr != nil {
+		log.Printf("start batch odometer lookup (%s): %v", line, odoErr)
+		odometerStart = nil
+	}
+
+	rawDispStart := strings.TrimSpace(values.Get("display_start_count"))
+	if rawDispStart == "" {
+		rawDispStart = strings.TrimSpace(values.Get("start_count"))
+	}
+	displayStartCount, _ := strconv.ParseInt(rawDispStart, 10, 64)
+	if displayStartCount < 0 {
+		displayStartCount = 0
 	}
 	lidBatchNo := strings.TrimSpace(values.Get("lid_batch_no"))
 
@@ -754,7 +851,7 @@ func startBatchFromForm(ctx context.Context, pool *pgxpool.Pool, line string, va
 		"Banco_Art":    bancoArt,
 		"Name":         snap.Name,
 		"BB":           bbStr,
-		"Start_Count":  startCount,
+		"Start_Count":  displayStartCount,
 		"Order_Amount": orderAmount,
 		"Lid_Batch_No": lidBatchNo,
 		"Pallet_Type":  firstNonEmpty(snap.PalletType, "EUR"),
@@ -800,12 +897,12 @@ func startBatchFromForm(ctx context.Context, pool *pgxpool.Pool, line string, va
 		ctx,
 		`INSERT INTO batches (
 			batch_number, order_id, article_id, shift_id, line, status,
-			started_at, best_before, produced_units,
+			started_at, best_before, produced_units, start_count, end_count, display_start_count,
 			article_snapshot, recept_bom_snapshot, startup_checks, extra
 		) VALUES (
 			$1, $2, $3, $4, $5, 'active',
-			NOW(), $6::date, 0,
-			$7::jsonb, $7::jsonb, $8::jsonb, $9::jsonb
+			NOW(), $6::date, 0, $7, NULL, $8,
+			$9::jsonb, $9::jsonb, $10::jsonb, $11::jsonb
 		) RETURNING id`,
 		batchNumber,
 		orderID,
@@ -813,6 +910,8 @@ func startBatchFromForm(ctx context.Context, pool *pgxpool.Pool, line string, va
 		shiftID,
 		line,
 		bbStr,
+		odometerStart,
+		displayStartCount,
 		string(snapJSON),
 		string(startupJSON),
 		string(extraJSON),
@@ -868,15 +967,38 @@ func finishOrHandoverBatch(ctx context.Context, pool *pgxpool.Pool, batchID int6
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var line, shiftType string
-	var orderID *int64
-	var extraRaw []byte
+	var batchNumber, line, shiftType string
+	var orderID, articleID, shiftID *int64
+	var bestBefore *time.Time
+	var existingProduced int
+	var part1StartCount *int64
+	var part1DisplayStart int64
+	var articleSnapRaw, bomSnapRaw, startupRaw, extraRaw []byte
 	err = tx.QueryRow(
 		ctx,
-		`SELECT COALESCE(line, 'B02'), order_id, COALESCE(extra->>'Shift', ''), COALESCE(extra, '{}'::jsonb)
+		`SELECT
+			batch_number,
+			order_id,
+			article_id,
+			shift_id,
+			COALESCE(line, 'B02'),
+			COALESCE(extra->>'Shift', ''),
+			best_before,
+			produced_units,
+			start_count,
+			display_start_count,
+			COALESCE(article_snapshot, '{}'::jsonb),
+			COALESCE(recept_bom_snapshot, '{}'::jsonb),
+			COALESCE(startup_checks, '{}'::jsonb),
+			COALESCE(extra, '{}'::jsonb)
 		 FROM batches WHERE id = $1`,
 		batchID,
-	).Scan(&line, &orderID, &shiftType, &extraRaw)
+	).Scan(
+		&batchNumber, &orderID, &articleID, &shiftID,
+		&line, &shiftType, &bestBefore, &existingProduced,
+		&part1StartCount, &part1DisplayStart,
+		&articleSnapRaw, &bomSnapRaw, &startupRaw, &extraRaw,
+	)
 	if err != nil {
 		return "B02", "", fmt.Errorf("batch hittades inte")
 	}
@@ -887,29 +1009,68 @@ func finishOrHandoverBatch(ctx context.Context, pool *pgxpool.Pool, batchID int6
 	}
 
 	handover := strings.EqualFold(strings.TrimSpace(values.Get("handover")), "true")
-	startCount := 0
-	if sc, err := strconv.Atoi(strField(extra, "Start_Count")); err == nil {
-		startCount = sc
+	latest, odoErr := GetLatestTotalCans(ctx, tx, line)
+	if odoErr != nil {
+		log.Printf("finish/handover odometer lookup (%s): %v", line, odoErr)
+		latest = nil
 	}
-	stopCount, err := strconv.Atoi(strings.TrimSpace(values.Get("stop_count")))
-	if err != nil || stopCount < startCount {
-		return line, "", fmt.Errorf("stoppräkning måste vara >= starträkning (%d)", startCount)
-	}
-	producedThisBatch := stopCount - startCount
 
+	var part1EndCount *int64
+	var producedThisBatch int64
+	var stopDisplay int64
+
+	if latest != nil && part1StartCount != nil && *latest >= *part1StartCount {
+		endVal := *latest
+		part1EndCount = &endVal
+		producedThisBatch = *latest - *part1StartCount
+		stopDisplay = part1DisplayStart + producedThisBatch
+	} else {
+		// Fallback when telemetry is unavailable or counter reset: never block handover or completion.
+		rawStop := strings.TrimSpace(values.Get("stop_count"))
+		if rawStop != "" {
+			manualStop, err := strconv.ParseInt(rawStop, 10, 64)
+			if err != nil || manualStop < part1DisplayStart {
+				return line, "", fmt.Errorf("stoppräkning måste vara >= starträkning (%d)", part1DisplayStart)
+			}
+			stopDisplay = manualStop
+			producedThisBatch = stopDisplay - part1DisplayStart
+		} else {
+			bestKnown := int64(existingProduced)
+			var maxCtrl int64
+			if err := tx.QueryRow(
+				ctx,
+				`SELECT COALESCE(MAX((extra->>'Cur_Amount')::bigint), 0)
+				 FROM batch_controls
+				 WHERE batch_id = $1 AND (extra->>'Cur_Amount') ~ '^[0-9]+$'`,
+				batchID,
+			).Scan(&maxCtrl); err == nil && maxCtrl > bestKnown {
+				bestKnown = maxCtrl
+			}
+			if bestKnown >= part1DisplayStart {
+				stopDisplay = bestKnown
+				producedThisBatch = stopDisplay - part1DisplayStart
+			} else {
+				producedThisBatch = bestKnown
+				stopDisplay = part1DisplayStart + producedThisBatch
+			}
+		}
+	}
+
+	now := swedishNow()
 	stopHm := strings.TrimSpace(values.Get("stop_time"))
 	if stopHm == "" {
 		if handover && shiftType == "FM" {
 			stopHm = "14:30"
 		} else {
-			stopHm = swedishNow().Format("15:04")
+			stopHm = now.Format("15:04")
 		}
 	}
 
 	orderFinished := !handover && strings.EqualFold(strings.TrimSpace(values.Get("order_finished")), "true")
 
 	extra["Stop"] = stopHm
-	extra["Stop_Count"] = stopCount
+	extra["Start_Count"] = part1DisplayStart
+	extra["Stop_Count"] = stopDisplay
 	extra["Order_Result"] = producedThisBatch
 	extra["Order_Finished"] = orderFinished
 	extra["handoverToNextShift"] = handover
@@ -939,15 +1100,68 @@ func finishOrHandoverBatch(ctx context.Context, pool *pgxpool.Pool, batchID int6
 		`UPDATE batches
 		 SET status = 'completed',
 		     ended_at = NOW(),
-		     produced_units = $2,
-		     extra = $3::jsonb,
+		     end_count = $2,
+		     produced_units = $3,
+		     extra = $4::jsonb,
 		     updated_at = NOW()
 		 WHERE id = $1`,
 		batchID,
-		producedThisBatch,
+		part1EndCount,
+		int(producedThisBatch),
 		string(extraJSON),
 	); err != nil {
 		return line, "", fmt.Errorf("avsluta batch: %w", err)
+	}
+
+	// On handover ("Överlämna"), seamlessly create Part 2 in the same DB transaction
+	if handover {
+		part2Extra := map[string]any{
+			"Date":                now.Format("2006-01-02"),
+			"Shift":               shiftType,
+			"Start":               stopHm,
+			"Line":                line,
+			"Banco_Art":           strField(extra, "Banco_Art"),
+			"Name":                strField(extra, "Name"),
+			"BB":                  strField(extra, "BB"),
+			"Start_Count":         stopDisplay,
+			"Order_Amount":        extra["Order_Amount"],
+			"Lid_Batch_No":        strField(extra, "Lid_Batch_No"),
+			"Pallet_Type":         firstNonEmpty(strField(extra, "Pallet_Type"), "EUR"),
+			"handoverFromBatchId": batchID,
+		}
+		part2ExtraJSON, err := json.Marshal(part2Extra)
+		if err != nil {
+			return line, "", err
+		}
+
+		var part2ID int64
+		err = tx.QueryRow(
+			ctx,
+			`INSERT INTO batches (
+				batch_number, order_id, article_id, shift_id, line, status,
+				started_at, best_before, produced_units, start_count, end_count, display_start_count,
+				article_snapshot, recept_bom_snapshot, startup_checks, extra
+			) VALUES (
+				$1, $2, $3, $4, $5, 'active',
+				NOW(), $6, 0, $7, NULL, $8,
+				$9::jsonb, $10::jsonb, $11::jsonb, $12::jsonb
+			) RETURNING id`,
+			batchNumber,
+			orderID,
+			articleID,
+			shiftID,
+			line,
+			bestBefore,
+			latest,
+			stopDisplay,
+			string(articleSnapRaw),
+			string(bomSnapRaw),
+			string(startupRaw),
+			string(part2ExtraJSON),
+		).Scan(&part2ID)
+		if err != nil {
+			return line, "", fmt.Errorf("skapa del 2 vid överlämning: %w", err)
+		}
 	}
 
 	// Update production_orders cumulative result & status (Pågående on handover, Klar/Pågående on finish)
@@ -959,7 +1173,10 @@ func finishOrHandoverBatch(ctx context.Context, pool *pgxpool.Pool, batchID int6
 			*orderID,
 			batchID,
 		).Scan(&otherSum)
-		totalResult := otherSum + producedThisBatch
+		totalResult := otherSum + int(producedThisBatch)
+		if int(stopDisplay) > totalResult {
+			totalResult = int(stopDisplay)
+		}
 		nextStatus := "Pågående"
 		if orderFinished {
 			nextStatus = "Klar"
@@ -980,7 +1197,7 @@ func finishOrHandoverBatch(ctx context.Context, pool *pgxpool.Pool, batchID int6
 	}
 
 	if handover {
-		return line, "Batch överlämnad till nästa skift (order fortsatt Pågående)", nil
+		return line, fmt.Sprintf("Batch överlämnad — nästa del startad från %d st", stopDisplay), nil
 	}
 	return line, "Batch slutförd", nil
 }
@@ -989,12 +1206,14 @@ func patchBatchFields(ctx context.Context, pool *pgxpool.Pool, batchID int64, va
 	var extraRaw, scRaw []byte
 	var bestBefore *time.Time
 	var produced int
+	var startCountCol *int64
+	var displayStartCol int64
 	err := pool.QueryRow(
 		ctx,
-		`SELECT COALESCE(extra, '{}'::jsonb), COALESCE(startup_checks, '{}'::jsonb), best_before, produced_units
+		`SELECT COALESCE(extra, '{}'::jsonb), COALESCE(startup_checks, '{}'::jsonb), best_before, produced_units, start_count, display_start_count
 		 FROM batches WHERE id = $1`,
 		batchID,
-	).Scan(&extraRaw, &scRaw, &bestBefore, &produced)
+	).Scan(&extraRaw, &scRaw, &bestBefore, &produced, &startCountCol, &displayStartCol)
 	if err != nil {
 		return err
 	}
@@ -1029,8 +1248,23 @@ func patchBatchFields(ctx context.Context, pool *pgxpool.Pool, batchID int64, va
 	if values.Has("lid_batch_no") {
 		extra["Lid_Batch_No"] = strings.TrimSpace(values.Get("lid_batch_no"))
 	}
+	if values.Has("display_start_count") {
+		rawDSC := strings.TrimSpace(values.Get("display_start_count"))
+		if rawDSC == "" {
+			displayStartCol = 0
+			extra["Start_Count"] = 0
+		} else if v, err := strconv.ParseInt(rawDSC, 10, 64); err == nil && v >= 0 {
+			displayStartCol = v
+			extra["Start_Count"] = v
+		}
+	}
 	if values.Has("start_count") {
-		setIntExtra(extra, "Start_Count", values.Get("start_count"))
+		rawSC := strings.TrimSpace(values.Get("start_count"))
+		if rawSC == "" {
+			startCountCol = nil
+		} else if v, err := strconv.ParseInt(rawSC, 10, 64); err == nil && v >= 0 {
+			startCountCol = &v
+		}
 	}
 	if values.Has("stop_count") {
 		setIntExtra(extra, "Stop_Count", values.Get("stop_count"))
@@ -1102,6 +1336,8 @@ func patchBatchFields(ctx context.Context, pool *pgxpool.Pool, batchID int64, va
 		     produced_units = $3,
 		     extra = $4::jsonb,
 		     startup_checks = $5::jsonb,
+		     start_count = $6,
+		     display_start_count = $7,
 		     updated_at = NOW()
 		 WHERE id = $1`,
 		batchID,
@@ -1109,21 +1345,24 @@ func patchBatchFields(ctx context.Context, pool *pgxpool.Pool, batchID int64, va
 		produced,
 		string(newExtra),
 		string(newSC),
+		startCountCol,
+		displayStartCol,
 	)
 	return err
 }
 
 func patchControlRow(ctx context.Context, pool *pgxpool.Pool, batchID, controlID int64, values url.Values) error {
 	var brix, co2, temp *float64
-	var opName *string
+	var seamOK *bool
+	var opName, comment *string
 	var extraRaw []byte
 	err := pool.QueryRow(
 		ctx,
-		`SELECT brix, co2, temperature, operator_name, COALESCE(extra, '{}'::jsonb)
+		`SELECT brix, co2, temperature, seam_ok, operator_name, comment, COALESCE(extra, '{}'::jsonb)
 		 FROM batch_controls WHERE id = $1 AND batch_id = $2`,
 		controlID,
 		batchID,
-	).Scan(&brix, &co2, &temp, &opName, &extraRaw)
+	).Scan(&brix, &co2, &temp, &seamOK, &opName, &comment, &extraRaw)
 	if err != nil {
 		return errors.New("kontrollrad hittades inte")
 	}
@@ -1137,7 +1376,16 @@ func patchControlRow(ctx context.Context, pool *pgxpool.Pool, batchID, controlID
 		extra["Time"] = strings.TrimSpace(values.Get("time"))
 	}
 	if values.Has("cur_amount") {
-		setIntExtra(extra, "Cur_Amount", values.Get("cur_amount"))
+		rawAmt := strings.TrimSpace(values.Get("cur_amount"))
+		if rawAmt == "" {
+			delete(extra, "Cur_Amount")
+		} else {
+			v, err := strconv.Atoi(rawAmt)
+			if err != nil || v < 0 {
+				return fmt.Errorf("Ogiltigt antal burkar: %q", rawAmt)
+			}
+			extra["Cur_Amount"] = v
+		}
 	}
 	if values.Has("taste") {
 		extra["Taste"] = normalizeOkValue(values.Get("taste"))
@@ -1180,11 +1428,36 @@ func patchControlRow(ctx context.Context, pool *pgxpool.Pool, batchID, controlID
 		if v == nil {
 			delete(extra, "pH")
 		} else {
+			if *v < production.PHMin || *v > production.PHMax {
+				return errors.New("pH måste ligga mellan 0.0 och 13.0.")
+			}
 			extra["pH"] = *v
 		}
 	}
+	if values.Has("seam_ok") {
+		v, err := parseOptionalBool(values.Get("seam_ok"))
+		if err != nil {
+			return err
+		}
+		seamOK = v
+	}
 	if values.Has("operator_name") {
 		opName = nullableStr(values.Get("operator_name"))
+	}
+	if values.Has("comment") {
+		comment = nullableStr(values.Get("comment"))
+	}
+	if values.Get("clear_signature") == "1" || strings.EqualFold(values.Get("clear_signature"), "true") {
+		delete(extra, "signature")
+	}
+	if sig := strings.TrimSpace(values.Get("signature")); sig != "" {
+		if !strings.HasPrefix(sig, "data:image/svg+xml;") {
+			return errors.New("Ogiltigt signaturformat.")
+		}
+		if len(sig) > 256*1024 {
+			return errors.New("Signaturen är för stor.")
+		}
+		extra["signature"] = sig
 	}
 
 	extraJSON, err := json.Marshal(extra)
@@ -1198,8 +1471,10 @@ func patchControlRow(ctx context.Context, pool *pgxpool.Pool, batchID, controlID
 		 SET brix = $3,
 		     co2 = $4,
 		     temperature = $5,
-		     operator_name = $6,
-		     extra = $7::jsonb,
+		     seam_ok = $6,
+		     operator_name = $7,
+		     comment = $8,
+		     extra = $9::jsonb,
 		     updated_at = NOW()
 		 WHERE id = $1 AND batch_id = $2`,
 		controlID,
@@ -1207,7 +1482,9 @@ func patchControlRow(ctx context.Context, pool *pgxpool.Pool, batchID, controlID
 		brix,
 		co2,
 		temp,
+		seamOK,
 		opName,
+		comment,
 		string(extraJSON),
 	)
 	return err
@@ -1271,7 +1548,7 @@ func renderControlsFragment(w http.ResponseWriter, r *http.Request, docs *docume
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := views.MobileControlCards(controls).Render(r.Context(), w); err != nil {
+	if err := views.MobileControlCards(batch, controls).Render(r.Context(), w); err != nil {
 		log.Printf("render controls (%s): %v", viewMode, err)
 	}
 }
@@ -1429,6 +1706,86 @@ func setIntExtra(extra map[string]any, key, raw string) {
 	if n, err := strconv.Atoi(s); err == nil {
 		extra[key] = n
 	}
+}
+
+func buildBatchLiveStatus(batch views.BatchDetail, fallbackProduced int, latestCans *int64, latestBrix *float64) views.BatchLiveStatus {
+	produced := fallbackProduced
+	if produced < 0 {
+		produced = 0
+	}
+	odo := computeOdometer(batch.DisplayStartCount, batch.OdometerStartCount, batch.OdometerEndCount, latestCans)
+	if odo.DisplayTotal != nil {
+		produced = int(*odo.DisplayTotal)
+	}
+
+	pct := 0
+	if batch.OrderAmount > 0 && produced > 0 {
+		pct = int(math.Round(float64(produced) * 100.0 / float64(batch.OrderAmount)))
+		if pct > 100 {
+			pct = 100
+		}
+	}
+
+	status := views.BatchLiveStatus{
+		BatchID:      batch.ID,
+		MachineID:    batch.Line,
+		OrderAmount:  batch.OrderAmount,
+		Produced:     produced,
+		Percent:      pct,
+		BrixSpecHint: batch.BrixSpec.Hint,
+	}
+	if latestBrix != nil && !math.IsNaN(*latestBrix) {
+		status.HasLiveBrix = true
+		status.LiveBrixText = fmt.Sprintf("%.2f", *latestBrix)
+		status.BrixOut = batch.BrixSpec.IsOutOfRange(latestBrix)
+	}
+	return status
+}
+
+func loadBatchLiveStatus(ctx context.Context, pool *pgxpool.Pool, batch views.BatchDetail, controls []views.ControlRow) views.BatchLiveStatus {
+	fallbackProduced := int(batch.DisplayStartCount)
+	if p, _ := strconv.Atoi(strings.TrimSpace(batch.ProducedUnits)); p > fallbackProduced {
+		fallbackProduced = p
+	}
+	if sc, _ := strconv.Atoi(strings.TrimSpace(batch.StopCount)); sc > fallbackProduced {
+		fallbackProduced = sc
+	}
+	if controls != nil {
+		for _, c := range controls {
+			if ca, _ := strconv.Atoi(strings.TrimSpace(c.CurAmount)); ca > fallbackProduced {
+				fallbackProduced = ca
+			}
+		}
+	} else {
+		var maxCtrl int
+		if err := pool.QueryRow(
+			ctx,
+			`SELECT COALESCE(MAX((extra->>'Cur_Amount')::int), 0)
+			 FROM batch_controls
+			 WHERE batch_id = $1 AND (extra->>'Cur_Amount') ~ '^[0-9]+$'`,
+			batch.ID,
+		).Scan(&maxCtrl); err == nil && maxCtrl > fallbackProduced {
+			fallbackProduced = maxCtrl
+		}
+	}
+
+	var latestCans *int64
+	if batch.OdometerEndCount == nil {
+		var cansErr error
+		latestCans, cansErr = GetLatestTotalCans(ctx, pool, batch.Line)
+		if cansErr != nil {
+			log.Printf("live status latest total_cans (%s): %v", batch.Line, cansErr)
+		}
+	}
+	var latestBrix *float64
+	if batch.Status == "active" && batch.OdometerEndCount == nil {
+		var brixErr error
+		latestBrix, brixErr = GetLatestBrix(ctx, pool, batch.Line)
+		if brixErr != nil {
+			log.Printf("live status latest brix (%s): %v", batch.Line, brixErr)
+		}
+	}
+	return buildBatchLiveStatus(batch, fallbackProduced, latestCans, latestBrix)
 }
 
 type dbQuerier interface {
@@ -1640,7 +1997,16 @@ func queryRecentFinishedBatchesForLine(ctx context.Context, pool *pgxpool.Pool, 
 			COALESCE(b.extra->>'Date', to_char(b.started_at AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD')),
 			COALESCE(NULLIF(LEFT(b.extra->>'Start', 5), ''), to_char(b.started_at AT TIME ZONE 'Europe/Stockholm', 'HH24:MI')),
 			COALESCE(NULLIF(LEFT(b.extra->>'Stop', 5), ''), COALESCE(to_char(b.ended_at AT TIME ZONE 'Europe/Stockholm', 'HH24:MI'), '')),
-			COALESCE(NULLIF(b.produced_units, 0)::text, b.extra->>'Product_Count', ''),
+			COALESCE(
+				CASE
+					WHEN b.end_count IS NOT NULL AND b.start_count IS NOT NULL AND b.end_count >= b.start_count
+					THEN (b.display_start_count + (b.end_count - b.start_count))::text
+				END,
+				NULLIF(b.extra->>'Stop_Count', ''),
+				NULLIF(b.produced_units, 0)::text,
+				b.extra->>'Product_Count',
+				''
+			),
 			COALESCE(po.amount, COALESCE(NULLIF(b.extra->>'Order_Amount', '')::int, 0))
 		FROM batches b
 		LEFT JOIN articles a ON a.id = b.article_id
@@ -1777,16 +2143,28 @@ func queryBatchDetail(ctx context.Context, pool *pgxpool.Pool, batchID int64) (v
 			COALESCE((SELECT (EXTRACT(EPOCH FROM MAX(logged_at)) * 1000)::bigint FROM batch_controls WHERE batch_id = b.id), 0),
 			COALESCE(b.best_before::text, b.extra->>'BB', ''),
 			COALESCE(po.amount, COALESCE(NULLIF(b.extra->>'Order_Amount', '')::int, 0)),
-			COALESCE(NULLIF(b.extra->>'Start_Count', '')::int, 0),
+			b.display_start_count::int,
+			b.display_start_count,
+			b.start_count,
+			b.end_count,
 			COALESCE(b.extra->>'Stop_Count', ''),
-			COALESCE(NULLIF(b.produced_units, 0)::text, b.extra->>'Product_Count', ''),
+			COALESCE(
+				CASE
+					WHEN b.end_count IS NOT NULL AND b.start_count IS NOT NULL AND b.end_count >= b.start_count
+					THEN (b.display_start_count + (b.end_count - b.start_count))::text
+				END,
+				NULLIF(b.extra->>'Stop_Count', ''),
+				NULLIF(b.produced_units, 0)::text,
+				b.extra->>'Product_Count',
+				''
+			),
 			COALESCE(NULLIF(b.extra->>'Pallet_Type', ''), a.pallet_type, 'EUR'),
 			COALESCE(b.extra->>'Lid_Batch_No', ''),
 			COALESCE(b.extra->>'Comment', ''),
 			COALESCE(b.extra->>'Empties_Pallets', ''),
 			COALESCE(b.extra->>'Empties_Layers', ''),
-			COALESCE(b.extra->>'Product_Pallets', ''),
-			COALESCE(b.extra->>'Product_DFPs', ''),
+			COALESCE(NULLIF(b.extra->>'Product_Pallets', ''), b.fullgods_pallets::text, ''),
+			COALESCE(NULLIF(b.extra->>'Product_DFPs', ''), b.fullgods_surplus_trays::text, ''),
 			COALESCE(b.extra->>'Liquid_Amount', ''),
 			COALESCE((b.extra->>'lidChangeAcknowledged')::boolean, FALSE),
 			COALESCE(a.brix_nominal::text, ''),
@@ -1828,7 +2206,7 @@ func queryBatchDetail(ctx context.Context, pool *pgxpool.Pool, batchID int64) (v
 		&b.BancoArt, &b.ArticleName, &b.Brand, &b.GTIN, &b.Line,
 		&b.Status, &b.BatchDate, &b.Shift, &b.StartTime, &b.StopTime,
 		&b.StartedAtMs, &b.LastControlMs, &b.BestBefore, &b.OrderAmount,
-		&b.StartCount, &b.StopCount, &b.ProducedUnits, &b.PalletType,
+		&b.StartCount, &b.DisplayStartCount, &b.OdometerStartCount, &b.OdometerEndCount, &b.StopCount, &b.ProducedUnits, &b.PalletType,
 		&b.LidBatchNo, &b.Comment, &b.EmptiesPallets, &b.EmptiesLayers,
 		&b.ProductPallets, &b.ProductDfps, &b.LiquidAmount, &b.LidChangeAcknowledged,
 		&artBrix, &artCO2, &artPasteur, &artCan, &artLid, &artTray,
@@ -1893,6 +2271,19 @@ func queryBatchDetail(ctx context.Context, pool *pgxpool.Pool, batchID int64) (v
 	b.PasteurSpec = tol.PasteurSpec
 	b.PHSpec = tol.PHSpec
 	b.FillHeightSpec = tol.FillHeightSpec
+
+	// Compute odometer-based display_total for timkontroll form (frozen if end_count != nil)
+	var latestCans *int64
+	if b.OdometerEndCount == nil {
+		var odoErr error
+		latestCans, odoErr = GetLatestTotalCans(ctx, pool, b.Line)
+		if odoErr != nil {
+			log.Printf("query latest total_cans for batch %d (%s): %v", b.ID, b.Line, odoErr)
+		}
+	}
+	odo := computeOdometer(b.DisplayStartCount, b.OdometerStartCount, b.OdometerEndCount, latestCans)
+	b.SuggestedProduced = odo.Produced
+	b.OdometerHint = odo.Hint
 
 	// Startup checks: decode batch checks and inherit any missing shift startup checks automatically.
 	if len(scRaw) > 2 {

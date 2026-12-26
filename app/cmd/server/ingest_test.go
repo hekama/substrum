@@ -99,30 +99,102 @@ func TestIngestAPIAuthAndValidation(t *testing.T) {
 	})
 }
 
-func TestLiveTestViewsRender(t *testing.T) {
-	rows := []views.MachineEventRow{
-		{ID: 42, MachineID: "line-1", EventType: "status", Payload: `{"cpm":420,"state":"running"}`, CreatedAt: "2026-12-26 09:45:00"},
-	}
-	var buf bytes.Buffer
-	if err := views.LiveTestPage(rows).Render(context.Background(), &buf); err != nil {
-		t.Fatalf("render LiveTestPage: %v", err)
-	}
-	html := buf.String()
-	for _, want := range []string{
-		`new EventSource('/events')`,
-		`hx-get="/partials/machine-events"`,
-		`machine_event`,
-		`line-1`,
-		`status`,
-		`420`,
-	} {
-		if !strings.Contains(html, want) {
-			t.Errorf("LiveTestPage HTML missing %q", want)
+func TestLiveTestAndAdminMachineDebugViews(t *testing.T) {
+	t.Run("LiveTestPage renders SSE and HTMX table", func(t *testing.T) {
+		rows := []views.MachineEventRow{
+			{ID: 42, MachineID: "line-1", EventType: "status", Payload: `{"cpm":420,"state":"running"}`, CreatedAt: "2026-12-26 09:45:00"},
 		}
-	}
+		var buf bytes.Buffer
+		if err := views.LiveTestPage(rows).Render(context.Background(), &buf); err != nil {
+			t.Fatalf("render LiveTestPage: %v", err)
+		}
+		html := buf.String()
+		for _, want := range []string{
+			`new EventSource('/events')`,
+			`hx-get="/partials/machine-events"`,
+			`machine_event`,
+			`line-1`,
+			`status`,
+			`420`,
+		} {
+			if !strings.Contains(html, want) {
+				t.Errorf("LiveTestPage HTML missing %q", want)
+			}
+		}
+	})
+
+	t.Run("empty debug strip renders Ingen maskindata (24h)", func(t *testing.T) {
+		var buf bytes.Buffer
+		if err := views.AdminMachineDebugContent(views.MachineDebugData{}).Render(context.Background(), &buf); err != nil {
+			t.Fatalf("render empty AdminMachineDebugContent: %v", err)
+		}
+		if !strings.Contains(buf.String(), "Ingen maskindata (24h)") {
+			t.Fatalf("empty debug box missing 'Ingen maskindata (24h)': %s", buf.String())
+		}
+	})
+
+	t.Run("Batchlogg renders machine debug strip ONLY for admin users", func(t *testing.T) {
+		wsData := views.WorkspaceData{
+			SelectedLine: "B02",
+			ActiveTab:    "operator",
+			MachineDebug: views.MachineDebugData{
+				Machines: []views.MachineDebugGroup{
+					{
+						MachineID: "line-1",
+						Metrics: []views.MachineMetricItem{
+							{Metric: "brix", Value: "10.52"},
+							{Metric: "cpm", Value: "415"},
+							{Metric: "temp_c", Value: "4.1"},
+						},
+					},
+				},
+				LatestReading: "2026-12-26 13:50:00",
+			},
+		}
+
+		// Admin receives debug box
+		adminCtx := auth.WithUser(context.Background(), &auth.User{ID: 1, Name: "Admin", Role: "admin", IsAdmin: true})
+		var adminBuf bytes.Buffer
+		if err := views.BatchesWorkspace(wsData).Render(adminCtx, &adminBuf); err != nil {
+			t.Fatalf("render admin workspace: %v", err)
+		}
+		adminHTML := adminBuf.String()
+		for _, want := range []string{"ADMIN DEBUG", `/partials/admin/machine-debug`, "line-1", "10.52", "415", "machine_event"} {
+			if !strings.Contains(adminHTML, want) {
+				t.Errorf("admin Batchlogg HTML missing %q", want)
+			}
+		}
+
+		// Non-admin (op1) must NOT receive debug box markup at all
+		opCtx := auth.WithUser(context.Background(), &auth.User{ID: 2, Name: "Op1", Role: "op1", IsAdmin: false})
+		var opBuf bytes.Buffer
+		if err := views.BatchesWorkspace(wsData).Render(opCtx, &opBuf); err != nil {
+			t.Fatalf("render op1 workspace: %v", err)
+		}
+		opHTML := opBuf.String()
+		for _, forbid := range []string{"ADMIN DEBUG", `/partials/admin/machine-debug`, `id="admin-machine-debug"`} {
+			if strings.Contains(opHTML, forbid) {
+				t.Errorf("non-admin Batchlogg HTML must NOT contain %q", forbid)
+			}
+		}
+	})
+
+	t.Run("GET /partials/admin/machine-debug returns 403 for non-admin users", func(t *testing.T) {
+		mux := http.NewServeMux()
+		registerIngestRoutes(mux, nil, events.NewBroker(), "secret")
+
+		opReq := httptest.NewRequest(http.MethodGet, "/partials/admin/machine-debug", nil).WithContext(
+			auth.WithUser(context.Background(), &auth.User{ID: 2, Name: "Op1", Role: "op1", IsAdmin: false}),
+		)
+		opRec := httptest.NewRecorder()
+		mux.ServeHTTP(opRec, opReq)
+		if opRec.Code != http.StatusForbidden {
+			t.Fatalf("non-admin partial status = %d, want 403", opRec.Code)
+		}
+	})
 }
 
-func TestIngestNotifySSEAndPartialDBIntegration(t *testing.T) {
+func TestIngestNotifySSEAndMachineDebugDBIntegration(t *testing.T) {
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
 		t.Skip("DATABASE_URL not set")
@@ -137,14 +209,24 @@ func TestIngestNotifySSEAndPartialDBIntegration(t *testing.T) {
 	}
 	defer pool.Close()
 
-	var insertedID int64
+	machineID := "line-jsonb-test"
+	var insertedIDs []int64
 	defer func() {
-		if insertedID > 0 {
-			cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cleanCancel()
-			_, _ = pool.Exec(cleanCtx, `DELETE FROM machine_events WHERE id = $1`, insertedID)
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanCancel()
+		for _, id := range insertedIDs {
+			_, _ = pool.Exec(cleanCtx, `DELETE FROM machine_events WHERE id = $1`, id)
 		}
 	}()
+
+	// Verify machine_telemetry table no longer exists
+	var regclass *string
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('public.machine_telemetry')::text`).Scan(&regclass); err != nil {
+		t.Fatalf("check regclass: %v", err)
+	}
+	if regclass != nil && *regclass != "" {
+		t.Fatalf("machine_telemetry should be dropped, found %q", *regclass)
+	}
 
 	broker := events.NewBroker()
 	if err := broker.StartPostgresListener(ctx, dbURL); err != nil {
@@ -171,9 +253,9 @@ func TestIngestNotifySSEAndPartialDBIntegration(t *testing.T) {
 	}
 	_, _ = reader.ReadString('\n')
 
-	// 2. POST /api/ingest with valid API key
-	body := `{"machine_id":"line-1","event_type":"status","payload":{"state":"running","cpm":420}}`
-	postReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/api/ingest", strings.NewReader(body))
+	// 2. POST grouped telemetry event to /api/ingest
+	body1 := `{"machine_id":"` + machineID + `","event_type":"telemetry","payload":{"brix":10.52,"cpm":415,"temp_c":4.1}}`
+	postReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/api/ingest", strings.NewReader(body1))
 	postReq.Header.Set("Content-Type", "application/json")
 	postReq.Header.Set("X-API-Key", "test-ingest-secret")
 	postResp, err := http.DefaultClient.Do(postReq)
@@ -185,14 +267,14 @@ func TestIngestNotifySSEAndPartialDBIntegration(t *testing.T) {
 		t.Fatalf("POST /api/ingest status = %d, want 201", postResp.StatusCode)
 	}
 
-	var created ingestEventResponse
-	if err := json.NewDecoder(postResp.Body).Decode(&created); err != nil {
+	var created1 ingestEventResponse
+	if err := json.NewDecoder(postResp.Body).Decode(&created1); err != nil {
 		t.Fatalf("decode ingest response: %v", err)
 	}
-	if created.ID <= 0 || created.MachineID != "line-1" || created.EventType != "status" {
-		t.Fatalf("unexpected ingest response: %+v", created)
+	if created1.ID <= 0 || created1.MachineID != machineID || created1.EventType != "telemetry" {
+		t.Fatalf("unexpected ingest response: %+v", created1)
 	}
-	insertedID = created.ID
+	insertedIDs = append(insertedIDs, created1.ID)
 
 	// 3. Confirm GET /events immediately emits event: machine_event with metadata JSON
 	evLine, err := reader.ReadString('\n')
@@ -206,34 +288,37 @@ func TestIngestNotifySSEAndPartialDBIntegration(t *testing.T) {
 	if strings.TrimSpace(evLine) != "event: machine_event" {
 		t.Fatalf("SSE event line = %q, want event: machine_event", evLine)
 	}
-	if !strings.HasPrefix(dataLine, "data: ") {
-		t.Fatalf("SSE data line = %q", dataLine)
-	}
-	var notif struct {
-		ID        int64  `json:"id"`
-		MachineID string `json:"machine_id"`
-		EventType string `json:"event_type"`
-		CreatedAt string `json:"created_at"`
-	}
-	if err := json.Unmarshal([]byte(strings.TrimPrefix(strings.TrimSpace(dataLine), "data: ")), &notif); err != nil {
-		t.Fatalf("unmarshal SSE data JSON: %v (line=%q)", err, dataLine)
-	}
-	if notif.ID != created.ID || notif.MachineID != "line-1" || notif.EventType != "status" || notif.CreatedAt == "" {
-		t.Fatalf("unexpected SSE notification metadata: %+v", notif)
+	if !strings.Contains(dataLine, machineID) {
+		t.Fatalf("SSE data line missing machine_id: %q", dataLine)
 	}
 
-	// 4. Confirm GET /partials/machine-events renders the inserted row
-	partResp, err := http.Get(srv.URL + "/partials/machine-events")
+	// 4. POST a separate brix-only update event -> latest debug query must merge brix=11.00 with cpm=415 & temp_c=4.1
+	body2 := `{"machine_id":"` + machineID + `","event_type":"brix","payload":{"brix":11.00,"state":"running"}}`
+	postReq2, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/api/ingest", strings.NewReader(body2))
+	postReq2.Header.Set("Content-Type", "application/json")
+	postReq2.Header.Set("X-API-Key", "test-ingest-secret")
+	postResp2, err := http.DefaultClient.Do(postReq2)
 	if err != nil {
-		t.Fatalf("GET /partials/machine-events: %v", err)
+		t.Fatalf("POST /api/ingest 2: %v", err)
 	}
-	defer partResp.Body.Close()
-	if partResp.StatusCode != http.StatusOK {
-		t.Fatalf("partial status = %d, want 200", partResp.StatusCode)
+	defer postResp2.Body.Close()
+	var created2 ingestEventResponse
+	_ = json.NewDecoder(postResp2.Body).Decode(&created2)
+	insertedIDs = append(insertedIDs, created2.ID)
+
+	// 5. Verify GET /partials/admin/machine-debug returns merged latest values for admin
+	adminReq := httptest.NewRequest(http.MethodGet, "/partials/admin/machine-debug", nil).WithContext(
+		auth.WithUser(ctx, &auth.User{ID: 1, Name: "Admin", Role: "admin", IsAdmin: true}),
+	)
+	adminRec := httptest.NewRecorder()
+	mux.ServeHTTP(adminRec, adminReq)
+	if adminRec.Code != http.StatusOK {
+		t.Fatalf("admin partial status = %d, want 200", adminRec.Code)
 	}
-	var partBuf bytes.Buffer
-	_, _ = partBuf.ReadFrom(partResp.Body)
-	if !strings.Contains(partBuf.String(), "line-1") || !strings.Contains(partBuf.String(), "420") {
-		t.Fatalf("partial HTML missing inserted event: %s", partBuf.String())
+	html := adminRec.Body.String()
+	for _, want := range []string{"ADMIN DEBUG", machineID, "brix:", "11", "cpm:", "415", "temp_c:", "4.1", "state:", "running"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("admin machine-debug HTML missing %q: %s", want, html)
+		}
 	}
 }

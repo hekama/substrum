@@ -32,6 +32,35 @@ func UserFromContext(ctx context.Context) (*User, bool) {
 	return u, ok && u != nil
 }
 
+// IsAdminUser returns true when the user has administrator privileges.
+func (u *User) IsAdminUser() bool {
+	return u != nil && (u.IsAdmin || u.Role == "admin")
+}
+
+// IsWarehouse returns true for restricted warehouse/forklift accounts (non-admin).
+func (u *User) IsWarehouse() bool {
+	if u == nil || u.IsAdmin || u.Role == "admin" {
+		return false
+	}
+	return u.Role == "warehouse" || u.Role == "wh"
+}
+
+// CanAccessWarehouse returns true if the user may access /lager/fullgods (warehouse or admin).
+func (u *User) CanAccessWarehouse() bool {
+	if u == nil {
+		return false
+	}
+	return u.IsAdmin || u.Role == "admin" || u.IsWarehouse()
+}
+
+// DefaultHomePath returns the landing route after login.
+func (u *User) DefaultHomePath() string {
+	if u.IsWarehouse() {
+		return "/lager/fullgods"
+	}
+	return "/"
+}
+
 // RoleLabel returns a concise Swedish display label for canonical Substrum roles.
 func RoleLabel(role string) string {
 	switch role {
@@ -45,7 +74,7 @@ func RoleLabel(role string) string {
 		return "Op1"
 	case "op2":
 		return "Op2"
-	case "wh":
+	case "wh", "warehouse":
 		return "Lager"
 	case "viewer":
 		return "Läsare"

@@ -1,8 +1,8 @@
 {
-    default_sni 192.168.68.51
+    default_sni 192.168.68.50
 }
 
-https://192.168.68.51 {
+https://192.168.68.50, https://192.168.68.51 {
     tls internal
     reverse_proxy app:8080
 }

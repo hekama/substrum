@@ -87,6 +87,8 @@ services:
       APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
       DEV_AUTH_BYPASS: ${DEV_AUTH_BYPASS:-false}
       INGEST_API_KEY: ${INGEST_API_KEY:-dev-ingest-secret}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
     ports:
       - "127.0.0.1:8080:8080"
     volumes:

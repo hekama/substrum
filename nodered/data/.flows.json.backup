@@ -1,0 +1,93 @@
+[
+    {
+        "id": "tab_substrum_b02",
+        "type": "tab",
+        "label": "Substrum B02",
+        "disabled": false,
+        "info": "Gruppsändning (total_cans, cpm, brix) var 10:e sekund för B02"
+    },
+    {
+        "id": "n_func_b02_sim",
+        "type": "function",
+        "z": "tab_substrum_b02",
+        "name": "Simulera B02 (gruppsändning)",
+        "func": "// Håll vägmätare och Brix i nodens context\nlet totalCans = context.get('total_cans') ?? 10000;\nlet brix = context.get('brix') ?? 10.50;\n\n// Slumpa hastighet (ca 390-430 cpm) och räkna upp för 10 sekunder\nconst cpm = Math.floor(390 + Math.random() * 41);\nconst delta = Math.round(cpm / 6); // 10 sek = 1/6 minut\ntotalCans += delta;\n\n// Mjuk drift på Brix runt 10.50 °Bx\nconst drift = (Math.random() - 0.5) * 0.08;\nbrix = Math.max(10.20, Math.min(10.80, brix + drift));\nbrix = Number(brix.toFixed(2));\n\ncontext.set('total_cans', totalCans);\ncontext.set('brix', brix);\n\nmsg.headers = {\n    \"Content-Type\": \"application/json\",\n    \"X-API-Key\": \"dev-ingest-secret\"\n};\n\nmsg.payload = {\n    machine_id: \"B02\",\n    event_type: \"telemetry\",\n    payload: {\n        state: \"running\",\n        total_cans: totalCans,\n        cpm: cpm,\n        brix: brix\n    }\n};\n\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 400,
+        "y": 140,
+        "wires": [
+            [
+                "n_http_b02_ingest"
+            ]
+        ]
+    },
+    {
+        "id": "n_http_b02_ingest",
+        "type": "http request",
+        "z": "tab_substrum_b02",
+        "name": "POST /api/ingest",
+        "method": "POST",
+        "ret": "txt",
+        "paytoqs": "ignore",
+        "url": "http://app:8080/api/ingest",
+        "tls": "",
+        "persist": false,
+        "proxy": "",
+        "insecureHTTPParser": false,
+        "authType": "",
+        "senderr": false,
+        "headers": [],
+        "x": 650,
+        "y": 140,
+        "wires": [
+            [
+                "n_debug_b02_res"
+            ]
+        ]
+    },
+    {
+        "id": "n_debug_b02_res",
+        "type": "debug",
+        "z": "tab_substrum_b02",
+        "name": "Svar (status)",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": true,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "statusCode",
+        "statusType": "msg",
+        "x": 850,
+        "y": 140,
+        "wires": []
+    },
+    {
+        "id": "n_inject_b02_10s",
+        "type": "inject",
+        "z": "tab_substrum_b02",
+        "name": "B02 var 5:e sek",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "5",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 190,
+        "y": 280,
+        "wires": [
+            []
+        ]
+    }
+]

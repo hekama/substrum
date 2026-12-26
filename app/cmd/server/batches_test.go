@@ -4,12 +4,16 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"substrum/internal/events"
 	"substrum/internal/production"
@@ -558,5 +562,198 @@ func TestBatchloggLineAndShiftMovedToHeaderMenu(t *testing.T) {
 
 	if strings.Contains(mainPart, `Operatör (P01)`) || strings.Contains(mainPart, `Aktivt skift`) {
 		t.Errorf("line/shift strip should be in header/hamburger menu, not duplicated inside <main>")
+	}
+}
+
+func TestMobileControlCardsRenderEditAndDelete(t *testing.T) {
+	batch := views.BatchDetail{
+		ID:          42,
+		BrixNominal: "10.50",
+		CO2Nominal:  "5.20",
+		PasteurTemp: "72",
+	}
+	controls := []views.ControlRow{
+		{
+			ID:           99,
+			TimeLabel:    "13:45",
+			CurAmount:    "4200",
+			Taste:        "OK",
+			Aroma:        "OK",
+			Appearance:   "OK",
+			FillLevel:    "OK",
+			Brix:         "10.52",
+			CO2:          "5.18",
+			Temperature:  "72.4",
+			PH:           "3.25",
+			SeamOK:       "OK",
+			OperatorName: "Henrik",
+			Comment:      "Ser fint ut",
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := views.MobileControlCards(batch, controls).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("render MobileControlCards: %v", err)
+	}
+	html := buf.String()
+	for _, want := range []string{
+		`title="Redigera kontroll"`,
+		`title="Ta bort kontroll"`,
+		`hx-post="/batches/42/controls/99?view=mobile"`,
+		`hx-post="/batches/42/controls/99/delete?view=mobile"`,
+		`hx-target="closest [data-controls-list]"`,
+		`Spara ändringar`,
+		`Ta bort kontroll kl 13:45?`,
+		`Ser fint ut`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("MobileControlCards missing %q", want)
+		}
+	}
+}
+
+func TestBatchControlEditAndDeleteDBIntegration(t *testing.T) {
+	dbURL := os.Getenv("DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	pool, err := pgxpool.New(ctx, dbURL)
+	if err != nil {
+		t.Fatalf("connect db: %v", err)
+	}
+	defer pool.Close()
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano()%10000000)
+	artNo := "CTRL-" + suffix
+	var articleID, batchID int64
+
+	defer func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanCancel()
+		if batchID > 0 {
+			_, _ = pool.Exec(cleanCtx, `DELETE FROM batches WHERE id = $1`, batchID)
+		}
+		if articleID > 0 {
+			_, _ = pool.Exec(cleanCtx, `DELETE FROM articles WHERE id = $1`, articleID)
+		}
+	}()
+
+	if err := pool.QueryRow(
+		ctx,
+		`INSERT INTO articles (banco_art, name, status, active, brix_nominal, co2_nominal)
+		 VALUES ($1, 'Control Edit Test', 'Godkänd', TRUE, 10.0, 5.0) RETURNING id`,
+		artNo,
+	).Scan(&articleID); err != nil {
+		t.Fatalf("insert test article: %v", err)
+	}
+
+	testLine := "TC" + suffix[:4]
+	if err := pool.QueryRow(
+		ctx,
+		`INSERT INTO batches (batch_number, article_id, line, status, extra)
+		 VALUES ($1, $2, $3, 'active', jsonb_build_object('Line', $3::text)) RETURNING id`,
+		"CTRL-B-"+suffix, articleID, testLine,
+	).Scan(&batchID); err != nil {
+		t.Fatalf("insert test batch: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	hub := events.NewHub()
+	docs := newDocumentRenderer("../../templates/documents")
+	registerBatchRoutes(mux, pool, hub, docs)
+
+	// 1. Create a control with signature
+	sig := "data:image/svg+xml;utf8,%3Csvg%3E%3C/svg%3E"
+	createForm := url.Values{
+		"time":          {"10:00"},
+		"cur_amount":    {"1000"},
+		"brix":          {"10.10"},
+		"co2":           {"5.05"},
+		"temperature":   {"72.0"},
+		"ph":            {"3.20"},
+		"seam_ok":       {"true"},
+		"operator_name": {"Alice"},
+		"comment":       {"Initial"},
+		"signature":     {sig},
+	}
+	createReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/batches/%d/controls?view=mobile", batchID), strings.NewReader(createForm.Encode()))
+	createReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	createRec := httptest.NewRecorder()
+	mux.ServeHTTP(createRec, createReq)
+	if createRec.Code != http.StatusOK {
+		t.Fatalf("create control status=%d body=%s", createRec.Code, createRec.Body.String())
+	}
+
+	var controlID int64
+	if err := pool.QueryRow(ctx, `SELECT id FROM batch_controls WHERE batch_id = $1 ORDER BY id DESC LIMIT 1`, batchID).Scan(&controlID); err != nil {
+		t.Fatalf("lookup control id: %v", err)
+	}
+
+	// 2. Edit control from mobile view (updates fields, preserves signature when omitted)
+	editForm := url.Values{
+		"time":          {"10:15"},
+		"cur_amount":    {"1250"},
+		"brix":          {"10,25"},
+		"co2":           {"5.15"},
+		"temperature":   {"73.0"},
+		"ph":            {"3.35"},
+		"seam_ok":       {"false"},
+		"taste":         {"EJ OK"},
+		"operator_name": {"Bob"},
+		"comment":       {"Uppdaterad kommentar"},
+	}
+	editReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/batches/%d/controls/%d?view=mobile", batchID, controlID), strings.NewReader(editForm.Encode()))
+	editReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	editRec := httptest.NewRecorder()
+	mux.ServeHTTP(editRec, editReq)
+	if editRec.Code != http.StatusOK {
+		t.Fatalf("edit control (mobile) status=%d body=%s", editRec.Code, editRec.Body.String())
+	}
+	editHTML := editRec.Body.String()
+	for _, want := range []string{"10:15", "1250 st", "10.25", "5.15", "73.00", "3.35", "Fals: Ej OK", "Smak: EJ OK", "Bob", "Uppdaterad kommentar", sig} {
+		if !strings.Contains(editHTML, want) {
+			t.Errorf("edited mobile card missing %q", want)
+		}
+	}
+
+	// 3. Invalid pH rejected with 400
+	badReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/batches/%d/controls/%d?view=mobile", batchID, controlID), strings.NewReader(url.Values{"ph": {"15"}}.Encode()))
+	badReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	badRec := httptest.NewRecorder()
+	mux.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid pH status = %d, want 400", badRec.Code)
+	}
+
+	// 4. KVA-03-01 on-blur edit (without ?view=mobile) still returns 204 No Content
+	kvaReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/batches/%d/controls/%d", batchID, controlID), strings.NewReader(url.Values{"clear_signature": {"1"}}.Encode()))
+	kvaReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	kvaRec := httptest.NewRecorder()
+	mux.ServeHTTP(kvaRec, kvaReq)
+	if kvaRec.Code != http.StatusNoContent {
+		t.Fatalf("kva edit status = %d, want 204", kvaRec.Code)
+	}
+
+	// 5. Delete control from mobile view returns 200 with empty state
+	delReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/batches/%d/controls/%d/delete?view=mobile", batchID, controlID), nil)
+	delRec := httptest.NewRecorder()
+	mux.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("delete control status=%d body=%s", delRec.Code, delRec.Body.String())
+	}
+	if !strings.Contains(delRec.Body.String(), "Inga kontroller registrerade ännu.") {
+		t.Errorf("expected empty state after delete, got: %s", delRec.Body.String())
+	}
+
+	var remaining int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM batch_controls WHERE id = $1`, controlID).Scan(&remaining); err != nil {
+		t.Fatalf("verify delete in db: %v", err)
+	}
+	if remaining != 0 {
+		t.Fatalf("expected 0 rows after delete, got %d", remaining)
 	}
 }

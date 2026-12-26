@@ -5,14 +5,17 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"substrum/internal/auth"
 	"substrum/internal/events"
 	"substrum/views"
 )
@@ -59,6 +62,20 @@ func registerIngestRoutes(mux *http.ServeMux, pool *pgxpool.Pool, broker *events
 			log.Printf("render machine events table: %v", err)
 		}
 	})
+
+	// Admin-only live machine debug partial for the Batchlogg header (backed directly by machine_events JSONB)
+	mux.Handle("GET /partials/admin/machine-debug", auth.RequireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dbg, err := queryLatestMachineDebug(r.Context(), pool)
+		if err != nil {
+			log.Printf("query machine debug: %v", err)
+			http.Error(w, "Databasfel vid hämtning av maskindata", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if err := views.AdminMachineDebugContent(dbg).Render(r.Context(), w); err != nil {
+			log.Printf("render machine debug: %v", err)
+		}
+	})))
 }
 
 func makeIngestHandler(pool *pgxpool.Pool, apiKey string) http.HandlerFunc {
@@ -156,9 +173,13 @@ func makeMachineEventsSSEHandler(broker *events.Broker, keepalive time.Duration)
 			select {
 			case <-r.Context().Done():
 				return
-			case payload := <-ch:
-				clean := strings.ReplaceAll(strings.ReplaceAll(payload, "\r", ""), "\n", " ")
-				if _, err := fmt.Fprintf(w, "event: machine_event\ndata: %s\n\n", clean); err != nil {
+			case msg := <-ch:
+				evName := strings.TrimSpace(msg.Event)
+				if evName == "" {
+					evName = events.EventMachineEvent
+				}
+				clean := strings.ReplaceAll(strings.ReplaceAll(msg.Data, "\r", ""), "\n", " ")
+				if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", evName, clean); err != nil {
 					return
 				}
 				flusher.Flush()
@@ -170,6 +191,67 @@ func makeMachineEventsSSEHandler(broker *events.Broker, keepalive time.Duration)
 			}
 		}
 	}
+}
+
+func queryLatestMachineDebug(ctx context.Context, pool *pgxpool.Pool) (views.MachineDebugData, error) {
+	const sql = `
+		WITH recent AS (
+			SELECT machine_id, payload, created_at
+			FROM machine_events
+			WHERE created_at > NOW() - INTERVAL '24 hours'
+		)
+		SELECT DISTINCT ON (r.machine_id, kv.key)
+			r.machine_id,
+			kv.key AS metric,
+			kv.value #>> '{}' AS val,
+			r.created_at
+		FROM recent r,
+		LATERAL jsonb_each(r.payload) AS kv(key, value)
+		WHERE jsonb_typeof(kv.value) IN ('number', 'string')
+		ORDER BY r.machine_id, kv.key, r.created_at DESC
+	`
+	rows, err := pool.Query(ctx, sql)
+	if err != nil {
+		return views.MachineDebugData{}, fmt.Errorf("query latest machine_events metrics: %w", err)
+	}
+	defer rows.Close()
+
+	var out views.MachineDebugData
+	var latestTime time.Time
+	groupIdx := map[string]int{}
+
+	for rows.Next() {
+		var machineID, metric, val string
+		var ts time.Time
+		if err := rows.Scan(&machineID, &metric, &val, &ts); err != nil {
+			return views.MachineDebugData{}, fmt.Errorf("scan machine_events metric: %w", err)
+		}
+		if ts.After(latestTime) {
+			latestTime = ts
+		}
+		idx, exists := groupIdx[machineID]
+		if !exists {
+			idx = len(out.Machines)
+			groupIdx[machineID] = idx
+			out.Machines = append(out.Machines, views.MachineDebugGroup{MachineID: machineID})
+		}
+		out.Machines[idx].Metrics = append(out.Machines[idx].Metrics, views.MachineMetricItem{
+			Metric: metric,
+			Value:  val,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return views.MachineDebugData{}, err
+	}
+
+	if !latestTime.IsZero() {
+		loc, err := time.LoadLocation("Europe/Stockholm")
+		if err == nil {
+			latestTime = latestTime.In(loc)
+		}
+		out.LatestReading = latestTime.Format("2006-01-02 15:04:05")
+	}
+	return out, nil
 }
 
 func queryLatestMachineEvents(ctx context.Context, pool *pgxpool.Pool, limit int) ([]views.MachineEventRow, error) {
@@ -216,6 +298,62 @@ func formatCompactJSON(raw []byte) string {
 		return string(trimmed)
 	}
 	return out.String()
+}
+
+// GetLatestTotalCans returns the most recent numeric payload->>'total_cans' reading
+// for machineID from machine_events, or (nil, nil) if no telemetry exists yet.
+func GetLatestTotalCans(ctx context.Context, q dbQuerier, machineID string) (*int64, error) {
+	id := strings.TrimSpace(machineID)
+	if id == "" {
+		return nil, nil
+	}
+	var total int64
+	err := q.QueryRow(
+		ctx,
+		`SELECT ((payload->>'total_cans')::numeric)::bigint
+		 FROM machine_events
+		 WHERE machine_id = $1
+		   AND payload ? 'total_cans'
+		   AND jsonb_typeof(payload->'total_cans') = 'number'
+		 ORDER BY created_at DESC, id DESC
+		 LIMIT 1`,
+		id,
+	).Scan(&total)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get latest total_cans for %q: %w", id, err)
+	}
+	return &total, nil
+}
+
+// GetLatestBrix returns the most recent numeric payload->>'brix' reading
+// for machineID from machine_events, or (nil, nil) if no reading exists yet.
+func GetLatestBrix(ctx context.Context, q dbQuerier, machineID string) (*float64, error) {
+	id := strings.TrimSpace(machineID)
+	if id == "" {
+		return nil, nil
+	}
+	var brix float64
+	err := q.QueryRow(
+		ctx,
+		`SELECT (payload->>'brix')::double precision
+		 FROM machine_events
+		 WHERE machine_id = $1
+		   AND payload ? 'brix'
+		   AND jsonb_typeof(payload->'brix') = 'number'
+		 ORDER BY created_at DESC, id DESC
+		 LIMIT 1`,
+		id,
+	).Scan(&brix)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get latest brix for %q: %w", id, err)
+	}
+	return &brix, nil
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {

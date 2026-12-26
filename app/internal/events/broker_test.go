@@ -17,11 +17,11 @@ func TestBrokerSubscribePublishUnsubscribe(t *testing.T) {
 	payload := `{"id":1,"machine_id":"line-1","event_type":"status"}`
 	b.Publish(payload)
 
-	for i, ch := range []<-chan string{ch1, ch2} {
+	for i, ch := range []<-chan SSEMessage{ch1, ch2} {
 		select {
 		case got := <-ch:
-			if got != payload {
-				t.Fatalf("client %d payload = %q, want %q", i+1, got, payload)
+			if got.Event != EventMachineEvent || got.Data != payload {
+				t.Fatalf("client %d msg = %+v, want event=%q data=%q", i+1, got, EventMachineEvent, payload)
 			}
 		case <-time.After(time.Second):
 			t.Fatalf("client %d timed out waiting for event", i+1)

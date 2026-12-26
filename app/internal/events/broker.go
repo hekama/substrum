@@ -10,24 +10,33 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const ChannelSubstrumEvents = "substrum_events"
+const (
+	ChannelSubstrumEvents = "substrum_events"
+	EventMachineEvent     = "machine_event"
+)
+
+// SSEMessage represents a typed Server-Sent Event broadcast through the Broker.
+type SSEMessage struct {
+	Event string
+	Data  string
+}
 
 // Broker fans out PostgreSQL NOTIFY payloads from LISTEN substrum_events to connected SSE clients.
 type Broker struct {
 	mu      sync.RWMutex
-	clients map[chan string]struct{}
+	clients map[chan SSEMessage]struct{}
 }
 
 // NewBroker creates an in-memory SSE fan-out broker.
 func NewBroker() *Broker {
 	return &Broker{
-		clients: make(map[chan string]struct{}),
+		clients: make(map[chan SSEMessage]struct{}),
 	}
 }
 
 // Subscribe registers a new SSE client channel and returns a cleanup unsubscribe function.
-func (b *Broker) Subscribe() (<-chan string, func()) {
-	ch := make(chan string, 16)
+func (b *Broker) Subscribe() (<-chan SSEMessage, func()) {
+	ch := make(chan SSEMessage, 16)
 	b.mu.Lock()
 	b.clients[ch] = struct{}{}
 	b.mu.Unlock()
@@ -39,14 +48,24 @@ func (b *Broker) Subscribe() (<-chan string, func()) {
 	}
 }
 
-// Publish broadcasts a JSON payload to all currently connected SSE clients without blocking.
+// Publish broadcasts a machine_event JSON payload to all currently connected SSE clients without blocking.
 func (b *Broker) Publish(payload string) {
+	b.PublishEvent(EventMachineEvent, payload)
+}
+
+// PublishEvent broadcasts a named SSE event and JSON payload to all connected clients without blocking.
+func (b *Broker) PublishEvent(eventName, payload string) {
+	if eventName == "" {
+		eventName = EventMachineEvent
+	}
+	msg := SSEMessage{Event: eventName, Data: payload}
+
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
 	for ch := range b.clients {
 		select {
-		case ch <- payload:
+		case ch <- msg:
 		default:
 		}
 	}

@@ -1,0 +1,111 @@
+package views
+
+// AdminMachineDebugBox renders a compact, unobtrusive live machine debug strip
+// near the Batchlogg header. Callers must gate this server-side to admin users only.
+templ AdminMachineDebugBox(data MachineDebugData) {
+	<div class="rounded-lg border border-amber-300/80 dark:border-amber-800/70 bg-amber-50/70 dark:bg-slate-900/90 px-3 py-1.5 text-[11px] font-mono text-slate-800 dark:text-slate-200 shadow-sm print:hidden">
+		<div
+			id="admin-machine-debug"
+			data-machine-debug
+			hx-get="/partials/admin/machine-debug"
+			hx-trigger="machine-debug-refresh"
+			hx-swap="innerHTML"
+		>
+			@AdminMachineDebugContent(data)
+		</div>
+	</div>
+}
+
+// MachineEventsBridge opens a single shared EventSource('/events') connection on the page
+// and dispatches debounced HTMX refresh events to any live machine-debug strip and active
+// batch live-status elements (filtered by machine_id when available).
+templ MachineEventsBridge() {
+	<script>
+		(function () {
+			if (window.__substrumMachineEventsBound) return;
+			window.__substrumMachineEventsBound = true;
+
+			var debugTimer = null;
+			var batchTimers = {};
+
+			function scheduleDebugRefresh() {
+				if (debugTimer) return;
+				debugTimer = window.setTimeout(function () {
+					debugTimer = null;
+					var el = document.querySelector('[data-machine-debug]');
+					if (el && window.htmx) {
+						window.htmx.trigger(el, 'machine-debug-refresh');
+					}
+				}, 150);
+			}
+
+			function scheduleBatchRefresh(machineId) {
+				var nodes = document.querySelectorAll('[data-batch-live-status]');
+				nodes.forEach(function (node) {
+					var targetMachine = node.getAttribute('data-machine-id') || '';
+					if (machineId && targetMachine && targetMachine !== machineId) return;
+					var key = node.id || targetMachine || 'default';
+					if (batchTimers[key]) return;
+					batchTimers[key] = window.setTimeout(function () {
+						delete batchTimers[key];
+						var cur = node.id ? document.getElementById(node.id) : node;
+						if (cur && window.htmx) {
+							window.htmx.trigger(cur, 'batch-live-refresh');
+						}
+					}, 150);
+				});
+			}
+
+			var es = new EventSource('/events');
+			window.__substrumMachineES = es;
+			es.addEventListener('machine_event', function (evt) {
+				var machineId = '';
+				if (evt && evt.data) {
+					try {
+						var parsed = JSON.parse(evt.data);
+						if (parsed && parsed.machine_id) machineId = String(parsed.machine_id);
+					} catch (_) {}
+				}
+				scheduleDebugRefresh();
+				scheduleBatchRefresh(machineId);
+			});
+		})();
+	</script>
+}
+
+// AdminMachineDebugContent renders the inner content of the admin-only machine debug strip
+// (also returned directly by GET /partials/admin/machine-debug).
+templ AdminMachineDebugContent(data MachineDebugData) {
+	<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+		<div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+			<span class="inline-flex items-center gap-1 rounded bg-amber-200/90 dark:bg-amber-900/70 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-950 dark:text-amber-200 shrink-0">
+				<span class="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400"></span>
+				ADMIN DEBUG
+			</span>
+			if len(data.Machines) == 0 {
+				<span class="text-slate-500 dark:text-slate-400">Ingen maskindata (24h)</span>
+			} else {
+				for idx, mg := range data.Machines {
+					if idx > 0 {
+						<span class="text-slate-300 dark:text-slate-700">·</span>
+					}
+					<span class="inline-flex flex-wrap items-center gap-x-1.5 text-slate-800 dark:text-slate-200">
+						<strong class="text-slate-950 dark:text-white">{ mg.MachineID }</strong>
+						for _, m := range mg.Metrics {
+							<span class="text-slate-400 dark:text-slate-600">|</span>
+							<span>
+								<span class="text-slate-500 dark:text-slate-400">{ m.Metric }:</span>
+								<strong class="ml-0.5 text-teal-800 dark:text-teal-300">{ m.Value }</strong>
+							</span>
+						}
+					</span>
+				}
+			}
+		</div>
+		if data.LatestReading != "" {
+			<span class="text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
+				Senaste: <strong class="text-slate-700 dark:text-slate-300">{ data.LatestReading }</strong>
+			</span>
+		}
+	</div>
+}

@@ -185,6 +185,36 @@ templ BatchMobileView(batch BatchDetail, controls []ControlRow, staffNames []str
 					{ batchStatusLabel(batch.Status) }
 				</span>
 			</div>
+			<!-- Operator-Facing Display Start Counter Viewer / Editor -->
+			<div x-data="{ editStart: false }" class="rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs">
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-slate-600 dark:text-slate-300">
+						Starträkneverk:
+						<strong class="font-mono text-slate-900 dark:text-slate-100 ml-1">{ formatIntSV(int(batch.DisplayStartCount)) }</strong>
+					</span>
+					<button
+						type="button"
+						@click="editStart = !editStart"
+						class="font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+						x-text="editStart ? 'Avbryt' : 'Ändra'"
+					></button>
+				</div>
+				<form x-show="editStart" x-cloak method="POST" action={ templ.SafeURL(fmt.Sprintf("/batches/%d/update", batch.ID)) } class="mt-2 flex items-center gap-2">
+					<input type="hidden" name="redirect" value={ fmt.Sprintf("/batches/%d?view=mobile", batch.ID) }/>
+					<input
+						name="display_start_count"
+						type="number"
+						min="0"
+						inputmode="numeric"
+						value={ fmt.Sprintf("%d", batch.DisplayStartCount) }
+						placeholder="0"
+						class="w-36 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1 font-mono text-xs"
+					/>
+					<button type="submit" class="rounded bg-slate-900 dark:bg-slate-100 px-2.5 py-1 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
+						Spara startvärde
+					</button>
+				</form>
+			</div>
 			<div class="grid grid-cols-3 gap-2.5">
 				<div class="rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 text-center">
 					<div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Nom. Brix</div>
@@ -219,12 +249,13 @@ templ BatchMobileView(batch BatchDetail, controls []ControlRow, staffNames []str
 			</div>
 			<div
 				id="controls-list"
+				data-controls-list
 				hx-get={ fmt.Sprintf("/batches/%d/controls?view=mobile", batch.ID) }
 				hx-trigger="sse:batch-updated"
 				hx-swap="innerHTML"
 				class="space-y-3"
 			>
-				@MobileControlCards(controls)
+				@MobileControlCards(batch, controls)
 			</div>
 		</section>
 	</div>
@@ -238,7 +269,8 @@ templ MobileControlForm(batch BatchDetail, staffNames []string, targetSelector s
 		hx-swap="innerHTML"
 		data-offline-queue="control"
 		data-offline-label="Kvalitetskontroll"
-		hx-on::after-request="if(event.detail.successful) { this.reset(); const t = this.querySelector('input[name=time]'); if (t) { const d = new Date(); t.value = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); } const sig = this.querySelector('input[name=signature]'); if (sig) sig.value = ''; const pad = this.querySelector('sub-signature-pad'); if (pad && typeof pad.clear === 'function') pad.clear(); const errEl = this.querySelector('.form-error-msg'); if (errEl) errEl.textContent = ''; this.dispatchEvent(new CustomEvent('control-saved', { bubbles: true })); }"
+		data-odometer-url={ fmt.Sprintf("/batches/%d/odometer", batch.ID) }
+		hx-on::after-request="if(event.detail.successful) { this.reset(); const t = this.querySelector('input[name=time]'); if (t) { const d = new Date(); t.value = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); } const sig = this.querySelector('input[name=signature]'); if (sig) sig.value = ''; const pad = this.querySelector('sub-signature-pad'); if (pad && typeof pad.clear === 'function') pad.clear(); const errEl = this.querySelector('.form-error-msg'); if (errEl) errEl.textContent = ''; const odoUrl = this.getAttribute('data-odometer-url'); if (odoUrl) { const formEl = this; fetch(odoUrl).then(r => r.ok ? r.json() : null).then(d => { if (!d) return; const amt = formEl.querySelector('input[name=cur_amount]'); if (amt) amt.value = d.produced || ''; const h = formEl.querySelector('[data-odometer-hint]'); if (h) h.textContent = d.hint || ''; }).catch(() => {}); } this.dispatchEvent(new CustomEvent('control-saved', { bubbles: true })); }"
 		hx-on::response-error="const errEl = this.querySelector('.form-error-msg'); if (errEl) errEl.textContent = event.detail.xhr.responseText || 'Kunde inte spara kontrollen.';"
 		class="space-y-4"
 	>
@@ -262,9 +294,12 @@ templ MobileControlForm(batch BatchDetail, staffNames []string, targetSelector s
 					name="cur_amount"
 					type="number"
 					inputmode="numeric"
+					min="0"
+					value={ batch.SuggestedProduced }
 					placeholder="t.ex. 12000"
 					class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2.5 text-base font-mono shadow-sm focus:border-slate-900 dark:focus:border-slate-400 focus:outline-none"
 				/>
+				<p data-odometer-hint class="mt-1 text-[11px] text-slate-500 dark:text-slate-400 empty:hidden">{ batch.OdometerHint }</p>
 			</div>
 		</div>
 		<!-- Sensorik & Fyllhöjd -->
@@ -397,14 +432,17 @@ templ MobileControlForm(batch BatchDetail, staffNames []string, targetSelector s
 	</form>
 }
 
-templ MobileControlCards(controls []ControlRow) {
+templ MobileControlCards(batch BatchDetail, controls []ControlRow) {
 	if len(controls) == 0 {
 		<div class="bg-white dark:bg-slate-900 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-6 text-center text-sm text-slate-500 dark:text-slate-400">
 			Inga kontroller registrerade ännu.
 		</div>
 	} else {
 		for _, c := range controls {
-			<article class={ "bg-white dark:bg-slate-900 rounded-xl border shadow-sm p-4 space-y-3 " + cardBorderClass(c) }>
+			<article
+				x-data="{ editing: false, confirmDelete: false, resign: false }"
+				class={ "bg-white dark:bg-slate-900 rounded-xl border shadow-sm p-4 space-y-3 " + cardBorderClass(c) }
+			>
 				<div class="flex items-center justify-between gap-2 flex-wrap">
 					<div class="flex items-center gap-2">
 						<span class="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">{ valOrDash(c.TimeLabel) }</span>
@@ -426,53 +464,295 @@ templ MobileControlCards(controls []ControlRow) {
 								Fals: { c.SeamOK }
 							</span>
 						}
+						<button
+							type="button"
+							@click="editing = !editing; confirmDelete = false"
+							:aria-expanded="editing"
+							class="inline-flex items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700"
+							title="Redigera kontroll"
+						>
+							<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<path d="M12 20h9"></path>
+								<path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+							</svg>
+						</button>
+						<button
+							type="button"
+							@click="confirmDelete = !confirmDelete; editing = false"
+							class="inline-flex items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1.5 text-slate-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-800 hover:bg-red-50 dark:hover:bg-red-950/40"
+							title="Ta bort kontroll"
+						>
+							<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<polyline points="3 6 5 6 21 6"></polyline>
+								<path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+								<path d="M10 11v6M14 11v6"></path>
+								<path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+							</svg>
+						</button>
 					</div>
 				</div>
-				<div class="grid grid-cols-4 gap-2 text-center">
-					<div class={ "rounded-lg px-2 py-2 " + metricCellClass(c.BrixOut) }>
-						<div class="text-[11px] uppercase opacity-70">Brix</div>
-						<div class="font-mono text-sm font-semibold">{ valOrDash(c.Brix) }</div>
-					</div>
-					<div class={ "rounded-lg px-2 py-2 " + metricCellClass(c.CO2Out) }>
-						<div class="text-[11px] uppercase opacity-70">CO2</div>
-						<div class="font-mono text-sm font-semibold">{ valOrDash(c.CO2) }</div>
-					</div>
-					<div class={ "rounded-lg px-2 py-2 " + metricCellClass(c.PasteurOut) }>
-						<div class="text-[11px] uppercase opacity-70">Pastör</div>
-						<div class="font-mono text-sm font-semibold">{ valOrDash(c.Temperature) }</div>
-					</div>
-					<div class={ "rounded-lg px-2 py-2 " + metricCellClass(c.PHOut) }>
-						<div class="text-[11px] uppercase opacity-70">pH</div>
-						<div class="font-mono text-sm font-semibold">{ valOrDash(c.PH) }</div>
+				<!-- Inline Delete Confirmation -->
+				<div x-show="confirmDelete" x-cloak class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/50 px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
+					<span class="text-xs font-semibold text-red-900 dark:text-red-200">Ta bort kontroll kl { valOrDash(c.TimeLabel) }?</span>
+					<div class="flex items-center gap-2">
+						<button
+							type="button"
+							@click="confirmDelete = false"
+							class="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+						>
+							Avbryt
+						</button>
+						<button
+							type="button"
+							hx-post={ fmt.Sprintf("/batches/%d/controls/%d/delete?view=mobile", batch.ID, c.ID) }
+							hx-target="closest [data-controls-list]"
+							hx-swap="innerHTML"
+							class="rounded-md bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-700"
+						>
+							Ta bort
+						</button>
 					</div>
 				</div>
-				if c.Taste != "" || c.Aroma != "" || c.Appearance != "" || c.FillLevel != "" {
-					<div class="flex flex-wrap gap-1.5 text-[11px]">
-						if c.Taste != "" {
-							<span class={ "rounded px-2 py-0.5 font-medium " + seamBadgeClass(c.Taste) }>Smak: { c.Taste }</span>
-						}
-						if c.Aroma != "" {
-							<span class={ "rounded px-2 py-0.5 font-medium " + seamBadgeClass(c.Aroma) }>Lukt: { c.Aroma }</span>
-						}
-						if c.Appearance != "" {
-							<span class={ "rounded px-2 py-0.5 font-medium " + seamBadgeClass(c.Appearance) }>Utseende: { c.Appearance }</span>
-						}
-						if c.FillLevel != "" {
-							<span class={ "rounded px-2 py-0.5 font-medium " + seamBadgeClass(c.FillLevel) }>Nivå: { c.FillLevel }</span>
-						}
-					</div>
-				}
-				if c.Comment != "" {
-					<p class="text-sm text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 rounded-md px-3 py-2">{ c.Comment }</p>
-				}
-				if c.Signature != "" {
-					<div class="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-						<span class="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">Signatur</span>
-						<div class="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1">
-							<img src={ c.Signature } alt="Operatörssignatur" class="block h-10 max-w-[180px] object-contain dark:invert print:invert-0"/>
+				<!-- Read-Only Display -->
+				<div x-show="!editing" class="space-y-3">
+					<div class="grid grid-cols-4 gap-2 text-center">
+						<div class={ "rounded-lg px-2 py-2 " + metricCellClass(c.BrixOut) }>
+							<div class="text-[11px] uppercase opacity-70">Brix</div>
+							<div class="font-mono text-sm font-semibold">{ valOrDash(c.Brix) }</div>
+						</div>
+						<div class={ "rounded-lg px-2 py-2 " + metricCellClass(c.CO2Out) }>
+							<div class="text-[11px] uppercase opacity-70">CO2</div>
+							<div class="font-mono text-sm font-semibold">{ valOrDash(c.CO2) }</div>
+						</div>
+						<div class={ "rounded-lg px-2 py-2 " + metricCellClass(c.PasteurOut) }>
+							<div class="text-[11px] uppercase opacity-70">Pastör</div>
+							<div class="font-mono text-sm font-semibold">{ valOrDash(c.Temperature) }</div>
+						</div>
+						<div class={ "rounded-lg px-2 py-2 " + metricCellClass(c.PHOut) }>
+							<div class="text-[11px] uppercase opacity-70">pH</div>
+							<div class="font-mono text-sm font-semibold">{ valOrDash(c.PH) }</div>
 						</div>
 					</div>
-				}
+					if c.Taste != "" || c.Aroma != "" || c.Appearance != "" || c.FillLevel != "" {
+						<div class="flex flex-wrap gap-1.5 text-[11px]">
+							if c.Taste != "" {
+								<span class={ "rounded px-2 py-0.5 font-medium " + seamBadgeClass(c.Taste) }>Smak: { c.Taste }</span>
+							}
+							if c.Aroma != "" {
+								<span class={ "rounded px-2 py-0.5 font-medium " + seamBadgeClass(c.Aroma) }>Lukt: { c.Aroma }</span>
+							}
+							if c.Appearance != "" {
+								<span class={ "rounded px-2 py-0.5 font-medium " + seamBadgeClass(c.Appearance) }>Utseende: { c.Appearance }</span>
+							}
+							if c.FillLevel != "" {
+								<span class={ "rounded px-2 py-0.5 font-medium " + seamBadgeClass(c.FillLevel) }>Nivå: { c.FillLevel }</span>
+							}
+						</div>
+					}
+					if c.Comment != "" {
+						<p class="text-sm text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 rounded-md px-3 py-2">{ c.Comment }</p>
+					}
+					if c.Signature != "" {
+						<div class="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+							<span class="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">Signatur</span>
+							<div class="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1">
+								<img src={ c.Signature } alt="Operatörssignatur" class="block h-10 max-w-[180px] object-contain dark:invert print:invert-0"/>
+							</div>
+						</div>
+					}
+				</div>
+				<!-- Inline Edit Form -->
+				<form
+					x-show="editing"
+					x-cloak
+					hx-post={ fmt.Sprintf("/batches/%d/controls/%d?view=mobile", batch.ID, c.ID) }
+					hx-target="closest [data-controls-list]"
+					hx-swap="innerHTML"
+					hx-on::response-error="const errEl = this.querySelector('.form-error-msg'); if (errEl) errEl.textContent = event.detail.xhr.responseText || 'Kunde inte uppdatera kontrollen.';"
+					class="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs"
+				>
+					<div class="form-error-msg text-xs font-medium text-red-600 dark:text-red-400 empty:hidden"></div>
+					<div class="grid grid-cols-2 gap-2.5">
+						<div>
+							<label class="block font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">Tid</label>
+							<input
+								name="time"
+								type="time"
+								value={ c.TimeLabel }
+								class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 text-sm font-mono"
+							/>
+						</div>
+						<div>
+							<label class="block font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">Antal prod. burk</label>
+							<input
+								name="cur_amount"
+								type="number"
+								inputmode="numeric"
+								min="0"
+								value={ c.CurAmount }
+								placeholder="t.ex. 12000"
+								class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 text-sm font-mono"
+							/>
+						</div>
+					</div>
+					<div class="grid grid-cols-2 gap-2">
+						<div>
+							<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Smak</label>
+							<select name="taste" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 text-xs font-semibold">
+								<option value="" selected?={ c.Taste == "" }>Ej angiven</option>
+								<option value="OK" selected?={ c.Taste == "OK" }>OK</option>
+								<option value="EJ OK" selected?={ c.Taste == "EJ OK" }>EJ OK</option>
+							</select>
+						</div>
+						<div>
+							<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Lukt</label>
+							<select name="aroma" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 text-xs font-semibold">
+								<option value="" selected?={ c.Aroma == "" }>Ej angiven</option>
+								<option value="OK" selected?={ c.Aroma == "OK" }>OK</option>
+								<option value="EJ OK" selected?={ c.Aroma == "EJ OK" }>EJ OK</option>
+							</select>
+						</div>
+						<div>
+							<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Utseende</label>
+							<select name="appearance" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 text-xs font-semibold">
+								<option value="" selected?={ c.Appearance == "" }>Ej angiven</option>
+								<option value="OK" selected?={ c.Appearance == "OK" }>OK</option>
+								<option value="EJ OK" selected?={ c.Appearance == "EJ OK" }>EJ OK</option>
+							</select>
+						</div>
+						<div>
+							<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Fyllhöjd / Nivå</label>
+							<select name="fill_level" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 text-xs font-semibold">
+								<option value="" selected?={ c.FillLevel == "" }>Ej angiven</option>
+								<option value="OK" selected?={ c.FillLevel == "OK" }>OK</option>
+								<option value="EJ OK" selected?={ c.FillLevel == "EJ OK" }>EJ OK</option>
+							</select>
+						</div>
+					</div>
+					<div class="grid grid-cols-2 gap-2.5">
+						<div>
+							<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
+								Brix <span class="font-normal text-slate-400 dark:text-slate-500">{ batch.BrixSpec.Hint }</span>
+							</label>
+							<input
+								name="brix"
+								type="text"
+								inputmode="decimal"
+								value={ c.Brix }
+								placeholder={ batch.BrixNominal }
+								class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 text-sm font-mono"
+							/>
+						</div>
+						<div>
+							<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
+								CO2 <span class="font-normal text-slate-400 dark:text-slate-500">{ batch.CO2Spec.Hint }</span>
+							</label>
+							<input
+								name="co2"
+								type="text"
+								inputmode="decimal"
+								value={ c.CO2 }
+								placeholder={ batch.CO2Nominal }
+								class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 text-sm font-mono"
+							/>
+						</div>
+						<div>
+							<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
+								Pastör (°C) <span class="font-normal text-slate-400 dark:text-slate-500">{ batch.PasteurSpec.Hint }</span>
+							</label>
+							<input
+								name="temperature"
+								type="text"
+								inputmode="decimal"
+								value={ c.Temperature }
+								placeholder={ batch.PasteurTemp }
+								class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 text-sm font-mono"
+							/>
+						</div>
+						<div>
+							<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">pH</label>
+							<input
+								name="ph"
+								type="text"
+								inputmode="decimal"
+								value={ c.PH }
+								placeholder="t.ex. 3.30"
+								class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 text-sm font-mono"
+							/>
+						</div>
+					</div>
+					<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+						<div>
+							<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Falskontroll</label>
+							<select name="seam_ok" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 text-xs">
+								<option value="" selected?={ c.SeamOK == "" }>Ej angiven</option>
+								<option value="true" selected?={ c.SeamOK == "OK" }>OK</option>
+								<option value="false" selected?={ c.SeamOK == "Ej OK" }>Ej OK</option>
+							</select>
+						</div>
+						<div>
+							<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Operatör / Signatur</label>
+							<input
+								name="operator_name"
+								type="text"
+								list="staff-list"
+								value={ c.OperatorName }
+								placeholder="Namn eller initialer"
+								class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 text-xs"
+							/>
+						</div>
+					</div>
+					<div>
+						<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Kommentar</label>
+						<textarea
+							name="comment"
+							rows="2"
+							placeholder="Valfri anteckning eller avvikelse..."
+							class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-1.5 text-xs"
+						>{ c.Comment }</textarea>
+					</div>
+					<div class="space-y-2 pt-1">
+						<div class="flex items-center justify-between gap-2 flex-wrap">
+							if c.Signature != "" {
+								<label class="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
+									<input type="checkbox" name="clear_signature" value="1" class="rounded border-slate-300 dark:border-slate-700"/>
+									<span>Ta bort befintlig signatur</span>
+								</label>
+							} else {
+								<span class="text-slate-500 dark:text-slate-400">Ingen signatur sparad</span>
+							}
+							<button
+								type="button"
+								@click="resign = !resign"
+								class="font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+								x-text="resign ? 'Stäng signaturfält' : 'Rita ny signatur'"
+							></button>
+						</div>
+						<div x-show="resign" x-cloak x-data>
+							<input type="hidden" name="signature" x-ref="editSigInput"/>
+							<sub-signature-pad
+								label="Ny operatörssignatur"
+								height="110"
+								@signature-change="$refs.editSigInput.value = ($event.detail && $event.detail.dataUrl) || ''"
+							></sub-signature-pad>
+						</div>
+					</div>
+					<div class="flex items-center justify-end gap-2 pt-1">
+						<button
+							type="button"
+							@click="editing = false"
+							class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+						>
+							Avbryt
+						</button>
+						<button
+							type="submit"
+							class="rounded-lg bg-slate-900 dark:bg-slate-100 px-3.5 py-1.5 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white"
+						>
+							Spara ändringar
+						</button>
+					</div>
+				</form>
 			</article>
 		}
 	}

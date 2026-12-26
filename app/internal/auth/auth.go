@@ -133,7 +133,7 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 // HandleLoginPage renders the Swedish Google OAuth login page.
 func (s *Service) HandleLoginPage(w http.ResponseWriter, r *http.Request) {
 	if u, ok := s.resolveRequestUser(r); ok && u != nil {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		http.Redirect(w, r, u.DefaultHomePath(), http.StatusSeeOther)
 		return
 	}
 	errMsg := errorCodeToSwedish(r.URL.Query().Get("err"))
@@ -238,7 +238,7 @@ func (s *Service) HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   int(s.cfg.SessionTTL.Seconds()),
 	})
 
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, user.DefaultHomePath(), http.StatusSeeOther)
 }
 
 // HandleLogout deletes the session from PostgreSQL, clears the session cookie, and redirects to /login.
@@ -284,7 +284,34 @@ func (s *Service) RequireAuth(next http.Handler) http.Handler {
 			return
 		}
 
+		// Strict route isolation for warehouse users and /lager/fullgods routes.
+		if user.IsWarehouse() {
+			if !isWarehouseAllowedPath(r.URL.Path) {
+				if r.Method == http.MethodGet && r.URL.Path == "/" {
+					http.Redirect(w, r, "/lager/fullgods", http.StatusSeeOther)
+					return
+				}
+				http.Error(w, "Åtkomst nekad — kontot har endast behörighet till Fullgods lager.", http.StatusForbidden)
+				return
+			}
+		} else if isWarehouseAllowedPath(r.URL.Path) && !user.CanAccessWarehouse() {
+			http.Error(w, "Åtkomst nekad — endast lager och administratör har behörighet till Fullgods lager.", http.StatusForbidden)
+			return
+		}
+
 		next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), user)))
+	})
+}
+
+// RequireAdmin restricts a handler to authenticated admin users, returning 403 Forbidden for all others.
+func RequireAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, ok := UserFromContext(r.Context())
+		if !ok || !u.IsAdminUser() {
+			http.Error(w, "Åtkomst nekad — endast administratör.", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -358,6 +385,10 @@ func isPublicPath(path string) bool {
 		return true
 	}
 	return strings.HasPrefix(path, "/static/")
+}
+
+func isWarehouseAllowedPath(path string) bool {
+	return path == "/lager/fullgods" || strings.HasPrefix(path, "/lager/fullgods/")
 }
 
 func errorCodeToSwedish(code string) string {

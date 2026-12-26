@@ -178,6 +178,64 @@ func TestRequireAuthMiddleware(t *testing.T) {
 			t.Fatalf("expected dev mock user in context, got %+v", devUser)
 		}
 	})
+
+	t.Run("warehouse user strictly isolated to /lager/fullgods", func(t *testing.T) {
+		wh := &User{ID: 88, Name: "Truckförare", Email: "lager@13protein.com", Role: "warehouse", IsAdmin: false}
+		store.staffByEmail[wh.Email] = wh
+		whToken, _, _ := store.CreateSession(context.Background(), wh.ID, time.Hour)
+
+		// Allowed: /lager/fullgods and subpaths
+		for _, allowed := range []string{"/lager/fullgods", "/lager/fullgods/scan", "/lager/fullgods/lookup", "/lager/fullgods/save"} {
+			req := httptest.NewRequest(http.MethodGet, allowed, nil)
+			req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: whToken})
+			rec := httptest.NewRecorder()
+			protected.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Errorf("warehouse access to %s = %d, want 200", allowed, rec.Code)
+			}
+		}
+
+		// Root "/" redirects warehouse user to /lager/fullgods
+		rootReq := httptest.NewRequest(http.MethodGet, "/", nil)
+		rootReq.AddCookie(&http.Cookie{Name: SessionCookieName, Value: whToken})
+		rootRec := httptest.NewRecorder()
+		protected.ServeHTTP(rootRec, rootReq)
+		if rootRec.Code != http.StatusSeeOther || rootRec.Header().Get("Location") != "/lager/fullgods" {
+			t.Fatalf("warehouse / = %d loc=%q, want 303 /lager/fullgods", rootRec.Code, rootRec.Header().Get("Location"))
+		}
+
+		// Forbidden on all production, document, and admin routes
+		for _, denied := range []string{"/batches", "/articles", "/planning", "/staff", "/documents/tapprapport/10", "/events", "/live-test"} {
+			req := httptest.NewRequest(http.MethodGet, denied, nil)
+			req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: whToken})
+			rec := httptest.NewRecorder()
+			protected.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("warehouse access to %s = %d, want 403", denied, rec.Code)
+			}
+		}
+
+		// Admin can access /lager/fullgods for testing
+		adminReq := httptest.NewRequest(http.MethodGet, "/lager/fullgods", nil)
+		adminReq.AddCookie(&http.Cookie{Name: SessionCookieName, Value: validToken})
+		adminRec := httptest.NewRecorder()
+		protected.ServeHTTP(adminRec, adminReq)
+		if adminRec.Code != http.StatusOK {
+			t.Errorf("admin access to /lager/fullgods = %d, want 200", adminRec.Code)
+		}
+
+		// Non-warehouse operator (op1) cannot access /lager/fullgods
+		op := &User{ID: 89, Name: "Operatör", Email: "op1@13protein.com", Role: "op1", IsAdmin: false}
+		store.staffByEmail[op.Email] = op
+		opToken, _, _ := store.CreateSession(context.Background(), op.ID, time.Hour)
+		opReq := httptest.NewRequest(http.MethodGet, "/lager/fullgods", nil)
+		opReq.AddCookie(&http.Cookie{Name: SessionCookieName, Value: opToken})
+		opRec := httptest.NewRecorder()
+		protected.ServeHTTP(opRec, opReq)
+		if opRec.Code != http.StatusForbidden {
+			t.Errorf("op1 access to /lager/fullgods = %d, want 403", opRec.Code)
+		}
+	})
 }
 
 func TestGoogleOAuthFlowAndLogout(t *testing.T) {
@@ -274,6 +332,30 @@ func TestGoogleOAuthFlowAndLogout(t *testing.T) {
 	mux.ServeHTTP(okRec, okReq)
 	if okRec.Code != http.StatusSeeOther || okRec.Header().Get("Location") != "/" {
 		t.Fatalf("authorized callback = %d %q", okRec.Code, okRec.Header().Get("Location"))
+	}
+
+	// 4b. Callback with warehouse user -> redirects straight to /lager/fullgods
+	store.staffByEmail["lager@13protein.com"] = &User{
+		ID:      90,
+		Name:    "Truckförare",
+		Email:   "lager@13protein.com",
+		Role:    "warehouse",
+		IsAdmin: false,
+	}
+	svc.exchangeAndInfo = func(_ context.Context, _ string) (GoogleUserInfo, error) {
+		return GoogleUserInfo{
+			Sub:           "google-sub-lager",
+			Email:         "lager@13protein.com",
+			EmailVerified: true,
+			Name:          "Truckförare",
+		}, nil
+	}
+	whReq := httptest.NewRequest(http.MethodGet, "/auth/google/callback?state="+url.QueryEscape(stateCookie.Value)+"&code=wh-code", nil)
+	whReq.AddCookie(stateCookie)
+	whRec := httptest.NewRecorder()
+	mux.ServeHTTP(whRec, whReq)
+	if whRec.Code != http.StatusSeeOther || whRec.Header().Get("Location") != "/lager/fullgods" {
+		t.Fatalf("warehouse callback = %d %q, want 303 /lager/fullgods", whRec.Code, whRec.Header().Get("Location"))
 	}
 	var sessionCookie *http.Cookie
 	for _, c := range okRec.Result().Cookies() {

@@ -1,47 +1,37 @@
 [
     {
-        "id": "f02c45db0216b86a",
+        "id": "tab_substrum_b02",
         "type": "tab",
-        "label": "Flow 1",
+        "label": "Substrum B02",
         "disabled": false,
-        "info": "",
-        "env": []
+        "info": "Gruppsändning (total_cans, cpm, brix) var 10:e sekund för B02"
     },
     {
-        "id": "49066da3983f6247",
-        "type": "inject",
-        "z": "f02c45db0216b86a",
-        "name": "",
-        "props": [
-            {
-                "p": "payload"
-            },
-            {
-                "p": "topic",
-                "vt": "str"
-            }
-        ],
-        "repeat": "",
-        "crontab": "",
-        "once": false,
-        "onceDelay": 0.1,
-        "topic": "",
-        "payload": "",
-        "payloadType": "date",
-        "x": 300,
-        "y": 480,
+        "id": "n_func_b02_sim",
+        "type": "function",
+        "z": "tab_substrum_b02",
+        "name": "Simulera B02 (gruppsändning)",
+        "func": "// Håll vägmätare och Brix i nodens context\nlet totalCans = context.get('total_cans') ?? 10000;\nlet brix = context.get('brix') ?? 10.50;\n\n// Slumpa hastighet (ca 390-430 cpm) och räkna upp för 10 sekunder\nconst cpm = Math.floor(390 + Math.random() * 41);\nconst delta = Math.round(cpm / 6); // 10 sek = 1/6 minut\ntotalCans += delta;\n\n// Mjuk drift på Brix runt 10.50 °Bx\nconst drift = (Math.random() - 0.5) * 0.08;\nbrix = Math.max(10.20, Math.min(10.80, brix + drift));\nbrix = Number(brix.toFixed(2));\n\ncontext.set('total_cans', totalCans);\ncontext.set('brix', brix);\n\nmsg.headers = {\n    \"Content-Type\": \"application/json\",\n    \"X-API-Key\": \"dev-ingest-secret\"\n};\n\nmsg.payload = {\n    machine_id: \"B02\",\n    event_type: \"telemetry\",\n    payload: {\n        state: \"running\",\n        total_cans: totalCans,\n        cpm: cpm,\n        brix: brix\n    }\n};\n\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 400,
+        "y": 140,
         "wires": [
             [
-                "69bd93a585fefd09"
+                "n_http_b02_ingest"
             ]
         ]
     },
     {
-        "id": "69bd93a585fefd09",
+        "id": "n_http_b02_ingest",
         "type": "http request",
-        "z": "f02c45db0216b86a",
-        "name": "",
-        "method": "GET",
+        "z": "tab_substrum_b02",
+        "name": "POST /api/ingest",
+        "method": "POST",
         "ret": "txt",
         "paytoqs": "ignore",
         "url": "http://app:8080/api/ingest",
@@ -52,8 +42,50 @@
         "authType": "",
         "senderr": false,
         "headers": [],
-        "x": 550,
-        "y": 480,
+        "x": 650,
+        "y": 140,
+        "wires": [
+            [
+                "n_debug_b02_res"
+            ]
+        ]
+    },
+    {
+        "id": "n_debug_b02_res",
+        "type": "debug",
+        "z": "tab_substrum_b02",
+        "name": "Svar (status)",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": true,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "statusCode",
+        "statusType": "msg",
+        "x": 850,
+        "y": 140,
+        "wires": []
+    },
+    {
+        "id": "n_inject_b02_10s",
+        "type": "inject",
+        "z": "tab_substrum_b02",
+        "name": "B02 var 5:e sek",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "5",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 150,
+        "y": 140,
         "wires": [
             []
         ]

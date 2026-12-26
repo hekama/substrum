@@ -93,6 +93,12 @@ type BatchDetail struct {
 	BestBefore            string
 	OrderAmount           int
 	StartCount            int
+	DisplayStartCount     int64
+	OdometerStartCount    *int64
+	OdometerEndCount      *int64
+	SuggestedProduced     string
+	OdometerHint          string
+	LiveStatus            BatchLiveStatus
 	StopCount             string
 	ProducedUnits         string
 	PalletType            string
@@ -118,6 +124,18 @@ type BatchDetail struct {
 	PasteurSpec           production.TargetSpec
 	PHSpec                production.TargetSpec
 	FillHeightSpec        production.TargetSpec
+}
+
+type BatchLiveStatus struct {
+	BatchID      int64
+	MachineID    string
+	OrderAmount  int
+	Produced     int
+	Percent      int
+	HasLiveBrix  bool
+	LiveBrixText string
+	BrixOut      bool
+	BrixSpecHint string
 }
 
 type ControlRow struct {
@@ -185,6 +203,43 @@ type MachineEventRow struct {
 	CreatedAt string
 }
 
+type MachineMetricItem struct {
+	Metric string
+	Value  string
+}
+
+type MachineDebugGroup struct {
+	MachineID string
+	Metrics   []MachineMetricItem
+}
+
+type MachineDebugData struct {
+	Machines      []MachineDebugGroup
+	LatestReading string
+}
+
+type LagerBatchMatch struct {
+	BatchID      int64
+	BatchNumber  string
+	BancoArt     string
+	ArticleName  string
+	Line         string
+	BatchDate    string
+	Pallets      string
+	SurplusTrays string
+	UpdatedBy    string
+	UpdatedAt    string
+}
+
+type LagerSaveResult struct {
+	BatchID      int64
+	BatchNumber  string
+	BancoArt     string
+	ArticleName  string
+	Pallets      int
+	SurplusTrays int
+}
+
 type BomModalData struct {
 	Title              string
 	Subtitle           string
@@ -234,6 +289,7 @@ type WorkspaceData struct {
 	TodayPlannedShifts []PlannedShiftPreview
 	RecentBatches      []BatchSummary
 	RecentShifts       []ShiftSummary
+	MachineDebug       MachineDebugData
 	FlashMessage       string
 }
 
@@ -453,6 +509,22 @@ func valOrDash(v string) string {
 	return v
 }
 
+func firstNonEmptyStr(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func odometerStartStr(v *int64) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.FormatInt(*v, 10)
+}
+
 func seamBadgeClass(seam string) string {
 	switch seam {
 	case "OK":
@@ -559,7 +631,7 @@ func progressPct(produced, total int) int {
 	if total <= 0 || produced <= 0 {
 		return 0
 	}
-	pct := (produced * 100) / total
+	pct := (produced*100 + total/2) / total
 	if pct > 100 {
 		return 100
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"substrum/internal/auth"
 	"substrum/internal/production"
 )
 
@@ -121,9 +122,16 @@ templ BatchloggContextMenu(data WorkspaceData) {
 }
 
 templ BatchesWorkspace(data WorkspaceData) {
+	{{ currentUser, loggedIn := auth.UserFromContext(ctx) }}
 	@LayoutWithContext("Batchlogg", "batches", batchContextLabel(data), BatchloggContextMenu(data)) {
 		@staffDatalist(data.StaffNames)
 		<div class="space-y-4">
+			if loggedIn && currentUser.IsAdminUser() {
+				@AdminMachineDebugBox(data.MachineDebug)
+			}
+			if (loggedIn && currentUser.IsAdminUser()) || data.ActiveBatch != nil {
+				@MachineEventsBridge()
+			}
 			if data.FlashMessage != "" {
 				<div class="rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 px-4 py-3 text-sm font-medium text-emerald-800 dark:text-emerald-300">
 					{ data.FlashMessage }
@@ -371,12 +379,31 @@ templ ActiveShiftWorkspace(data WorkspaceData) {
 					});
 				}
 			},
+			refreshControlOdometer() {
+				const wrap = this.$refs.controlFormWrap;
+				if (!wrap) return;
+				const form = wrap.querySelector('form[data-odometer-url]');
+				if (!form) return;
+				const url = form.getAttribute('data-odometer-url');
+				if (!url) return;
+				fetch(url)
+					.then(r => r.ok ? r.json() : null)
+					.then(d => {
+						if (!d) return;
+						const amt = form.querySelector('input[name=cur_amount]');
+						if (amt) amt.value = d.produced || '';
+						const hint = form.querySelector('[data-odometer-hint]');
+						if (hint) hint.textContent = d.hint || '';
+					})
+					.catch(() => {});
+			},
 			toggleControlForm() {
 				this.controlFormOpen = !this.controlFormOpen;
 				if (this.controlFormOpen) {
 					this.$nextTick(() => {
 						const el = this.$refs.controlFormWrap && this.$refs.controlFormWrap.querySelector('input[name=time]');
 						if (el) el.value = this.nowHHMM();
+						this.refreshControlOdometer();
 					});
 				}
 			},
@@ -385,6 +412,7 @@ templ ActiveShiftWorkspace(data WorkspaceData) {
 				this.$nextTick(() => {
 					const el = this.$refs.controlFormWrap && this.$refs.controlFormWrap.querySelector('input[name=time]');
 					if (el) el.value = this.nowHHMM();
+					this.refreshControlOdometer();
 					const sec = document.getElementById('controls-section');
 					if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
 				});
@@ -468,12 +496,13 @@ templ ActiveShiftWorkspace(data WorkspaceData) {
 							<h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2.5">Loggade kontroller (senaste först)</h3>
 							<div
 								id="workspace-controls-list"
+								data-controls-list
 								hx-get={ fmt.Sprintf("/batches/%d/controls?view=mobile", data.ActiveBatch.ID) }
 								hx-trigger="sse:batch-updated"
 								hx-swap="innerHTML"
 								class="space-y-2.5"
 							>
-								@MobileControlCards(data.ActiveControls)
+								@MobileControlCards(*data.ActiveBatch, data.ActiveControls)
 							</div>
 						</div>
 					</section>
@@ -685,8 +714,8 @@ templ ActiveShiftWorkspace(data WorkspaceData) {
 					</div>
 					<div class="grid grid-cols-2 gap-3">
 						<div>
-							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Räkneverk start</label>
-							<input name="start_count" type="number" min="0" :value="startModalOrder?.startCount ?? 0" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"/>
+							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Starträkneverk</label>
+							<input name="display_start_count" type="number" min="0" :value="startModalOrder?.startCount ?? 0" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"/>
 						</div>
 						<div>
 							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Batchnr lock (valfri)</label>
@@ -834,8 +863,18 @@ templ LidChangeBanner(batchID int64, r production.LidChangeReminder) {
 }
 
 templ ActiveBatchCard(b BatchDetail) {
-	{{ prod := parseIntSafe(b.ProducedUnits) }}
-	{{ pct := progressPct(prod, b.OrderAmount) }}
+	{{ live := b.LiveStatus }}
+	{{ if live.BatchID == 0 {
+		prod := parseIntSafe(b.ProducedUnits)
+		live = BatchLiveStatus{
+			BatchID:      b.ID,
+			MachineID:    b.Line,
+			OrderAmount:  b.OrderAmount,
+			Produced:     prod,
+			Percent:      progressPct(prod, b.OrderAmount),
+			BrixSpecHint: b.BrixSpec.Hint,
+		}
+	} }}
 	<div class="bg-emerald-50/50 dark:bg-emerald-950/30 rounded-xl border-2 border-emerald-500 dark:border-emerald-500/80 shadow-sm p-4 space-y-3">
 		<div class="flex flex-wrap items-start justify-between gap-3">
 			<div class="min-w-0 flex-1 space-y-1">
@@ -870,6 +909,36 @@ templ ActiveBatchCard(b BatchDetail) {
 					<span class="text-slate-300 dark:text-slate-600">|</span>
 					<span>Pastör <strong class="font-mono text-slate-800 dark:text-slate-200">{ valOrDash(b.PasteurSpec.Label) }</strong></span>
 				</div>
+				<!-- Inline Display Start Counter Viewer / Editor (operator-facing, zero-based / handover carry-over) -->
+				<div x-data="{ editOdo: false }" class="text-xs text-slate-600 dark:text-slate-400 pt-0.5">
+					<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+						<span>
+							Starträkneverk:
+							<strong class="font-mono text-slate-800 dark:text-slate-200 ml-0.5">{ formatIntSV(int(b.DisplayStartCount)) }</strong>
+						</span>
+						<button
+							type="button"
+							@click="editOdo = !editOdo"
+							class="text-[11px] font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+							x-text="editOdo ? 'Avbryt' : 'Ändra'"
+						></button>
+					</div>
+					<form x-show="editOdo" x-cloak method="POST" action={ templ.SafeURL(fmt.Sprintf("/batches/%d/update", b.ID)) } class="mt-1.5 flex items-center gap-1.5">
+						<input type="hidden" name="redirect" value={ fmt.Sprintf("/batches?line=%s", b.Line) }/>
+						<input
+							name="display_start_count"
+							type="number"
+							min="0"
+							inputmode="numeric"
+							value={ strconv.FormatInt(b.DisplayStartCount, 10) }
+							placeholder="0"
+							class="w-32 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1 font-mono text-xs"
+						/>
+						<button type="submit" class="rounded bg-slate-900 dark:bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
+							Spara
+						</button>
+					</form>
+				</div>
 			</div>
 			<div class="flex items-center gap-1.5 shrink-0">
 				<button
@@ -894,17 +963,17 @@ templ ActiveBatchCard(b BatchDetail) {
 				</a>
 			</div>
 		</div>
-		if b.OrderAmount > 0 {
-			<div class="flex items-center gap-3">
-				<div class="text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
-					Antal: <strong class="font-mono text-slate-900 dark:text-slate-100">{ formatIntSV(prod) } / { formatIntSV(b.OrderAmount) } st</strong>
-					<span class="font-mono text-slate-500 dark:text-slate-400 ml-1">({ strconv.Itoa(pct) }%)</span>
-				</div>
-				<div class="h-2 flex-1 rounded-full bg-slate-200 dark:bg-emerald-950 overflow-hidden">
-					<div class="h-full bg-emerald-600 dark:bg-emerald-500 rounded-full transition-all" style={ fmt.Sprintf("width:%d%%", pct) }></div>
-				</div>
-			</div>
-		}
+		<div
+			id={ fmt.Sprintf("batch-live-status-%d", b.ID) }
+			data-batch-live-status
+			data-machine-id={ b.Line }
+			hx-get={ fmt.Sprintf("/partials/batches/%d/live-status", b.ID) }
+			hx-trigger="batch-live-refresh"
+			hx-swap="innerHTML"
+			class="space-y-2"
+		>
+			@ActiveBatchLiveStatusContent(live)
+		</div>
 		<div class="flex flex-wrap items-center gap-2 pt-1">
 			<button
 				type="button"
@@ -968,6 +1037,56 @@ templ ActiveBatchCard(b BatchDetail) {
 	</div>
 }
 
+// ActiveBatchLiveStatusContent renders the live Brix indicator and the Antal + progress bar row
+// inside an active batch card, and is returned directly by GET /partials/batches/{id}/live-status.
+templ ActiveBatchLiveStatusContent(s BatchLiveStatus) {
+	<div class="flex flex-wrap items-center gap-2 text-xs">
+		if s.HasLiveBrix && s.BrixOut {
+			<span
+				data-brix-warning="true"
+				class="inline-flex items-center gap-1.5 rounded-md border border-red-300 dark:border-red-700 bg-red-100 dark:bg-red-950/70 px-2 py-0.5 font-semibold text-red-900 dark:text-red-200"
+				title="Live Brix utanför tolerans"
+			>
+				<svg class="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+					<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+					<line x1="12" y1="9" x2="12" y2="13"></line>
+					<line x1="12" y1="17" x2="12.01" y2="17"></line>
+				</svg>
+				<span>Live Brix: <strong class="font-mono">{ s.LiveBrixText }</strong></span>
+				if s.BrixSpecHint != "" {
+					<span class="text-[11px] font-mono opacity-85">{ s.BrixSpecHint }</span>
+				}
+			</span>
+		} else if s.HasLiveBrix {
+			<span
+				data-brix-warning="false"
+				class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700/80 bg-white/70 dark:bg-slate-900/60 px-2 py-0.5 text-slate-700 dark:text-slate-300"
+			>
+				<span class="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0"></span>
+				<span>Live Brix: <strong class="font-mono text-slate-900 dark:text-slate-100">{ s.LiveBrixText }</strong></span>
+			</span>
+		} else {
+			<span
+				data-brix-warning="false"
+				class="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400"
+			>
+				Live Brix: <span class="font-mono">–</span>
+			</span>
+		}
+	</div>
+	if s.OrderAmount > 0 {
+		<div class="flex items-center gap-3">
+			<div class="text-xs text-slate-700 dark:text-slate-300 whitespace-nowrap">
+				Antal: <strong class="font-mono text-slate-900 dark:text-slate-100">{ formatIntSV(s.Produced) } / { formatIntSV(s.OrderAmount) } st</strong>
+				<span class="font-mono text-slate-500 dark:text-slate-400 ml-1">({ strconv.Itoa(s.Percent) }%)</span>
+			</div>
+			<div class="h-2 flex-1 rounded-full bg-slate-200 dark:bg-emerald-950 overflow-hidden">
+				<div class="h-full bg-emerald-600 dark:bg-emerald-500 rounded-full transition-all" style={ fmt.Sprintf("width:%d%%", s.Percent) }></div>
+			</div>
+		</div>
+	}
+}
+
 templ FinishBatchModal(b BatchDetail) {
 	<div x-show="finishMode !== ''" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4">
 		<div @click.away="finishMode = ''" class="w-full max-w-lg rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden max-h-[90vh] overflow-y-auto">
@@ -981,7 +1100,7 @@ templ FinishBatchModal(b BatchDetail) {
 			<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/batches/%d/finish", b.ID)) } class="p-5 space-y-4 text-sm">
 				<input type="hidden" name="handover" :value="finishMode === 'handover' ? 'true' : 'false'"/>
 				<div x-show="finishMode === 'handover'" class="rounded-lg bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800/70 px-3.5 py-2.5 text-xs text-sky-900 dark:text-sky-200">
-					Avslutar innevarande skifts batch och behåller ordern som <strong>Pågående</strong> så nästa skift kan ta vid direkt.
+					Låser innevarande del och skapar automatiskt nästa del från aktuellt räknarvärde så nästa skift kan fortsätta sömlöst.
 				</div>
 				<div class="grid grid-cols-2 gap-3">
 					<div>
@@ -989,8 +1108,8 @@ templ FinishBatchModal(b BatchDetail) {
 						<input name="stop_time" type="time" x-ref="finishStopTime" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"/>
 					</div>
 					<div>
-						<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Räkneverk stopp (start: { strconv.Itoa(b.StartCount) })</label>
-						<input name="stop_count" type="number" min={ strconv.Itoa(b.StartCount) } value={ b.StopCount } required class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"/>
+						<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Räkneverk stopp (start: { formatIntSV(int(b.DisplayStartCount)) })</label>
+						<input name="stop_count" type="number" min={ strconv.FormatInt(b.DisplayStartCount, 10) } value={ firstNonEmptyStr(b.StopCount, b.SuggestedProduced) } placeholder="Auto från räkneverk" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"/>
 					</div>
 				</div>
 				<div x-show="finishMode === 'finish'" class="space-y-3">

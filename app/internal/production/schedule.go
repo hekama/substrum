@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	AppRoles     = []string{"admin", "planner", "qa", "op1", "op2", "wh", "viewer"}
+	AppRoles     = []string{"admin", "planner", "qa", "op1", "op2", "wh", "warehouse", "viewer"}
 	StationRoles = []string{"P01", "P02", "P03", "P04", "Blandare", "Truck"}
 	TeamPalette  = []string{
 		"#2563eb", "#16a34a", "#9333ea", "#ea580c",
@@ -143,6 +143,8 @@ func AppRoleLabel(role string) string {
 		return "Operatör P02"
 	case "wh":
 		return "Lager / Truck"
+	case "warehouse":
+		return "Lager (Fullgods)"
 	case "viewer":
 		return "Läsbehörighet"
 	default:
