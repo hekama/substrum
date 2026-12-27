@@ -17,6 +17,7 @@ import (
 
 	"substrum/internal/auth"
 	"substrum/internal/events"
+	"substrum/internal/format"
 	"substrum/views"
 )
 
@@ -245,11 +246,7 @@ func queryLatestMachineDebug(ctx context.Context, pool *pgxpool.Pool) (views.Mac
 	}
 
 	if !latestTime.IsZero() {
-		loc, err := time.LoadLocation("Europe/Stockholm")
-		if err == nil {
-			latestTime = latestTime.In(loc)
-		}
-		out.LatestReading = latestTime.Format("2006-01-02 15:04:05")
+		out.LatestReading = format.FormatDateTime(latestTime)
 	}
 	return out, nil
 }
@@ -264,7 +261,7 @@ func queryLatestMachineEvents(ctx context.Context, pool *pgxpool.Pool, limit int
 		        machine_id,
 		        event_type,
 		        COALESCE(payload, '{}'::jsonb),
-		        to_char(created_at AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD HH24:MI:SS')
+		        to_char(created_at AT TIME ZONE 'Europe/Stockholm', 'DD-MM-YYYY HH24:MI')
 		 FROM machine_events
 		 ORDER BY created_at DESC, id DESC
 		 LIMIT $1`,

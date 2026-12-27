@@ -47,6 +47,8 @@ func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 	}
 	// Register shift, stop, deviation, and Tappningsrapport routes under /batches/shifts/...
 	registerShiftRoutes(mux, pool, hub, docs)
+	// Register between-batch downtime routes under /machines/{machine_id}/between-batch-stop/...
+	registerBetweenBatchRoutes(mux, pool)
 
 	// Unified Batchlogg (P01 Operator Workspace + History & Reports)
 	mux.HandleFunc("GET /batches", func(w http.ResponseWriter, r *http.Request) {
@@ -77,7 +79,8 @@ func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 		}
 	})
 
-	// Live HTMX partial for Batchlogg's Batchsekvens (auto-refreshed via SSE when /planning changes)
+	// Live HTMX partial for Batchlogg's Batchsekvens (auto-refreshed via SSE when /planning or batch status changes)
+	// Also emits an OOB update for #active-batch-alerts so stopping a batch immediately deletes its Timkontroll timer.
 	mux.HandleFunc("GET /batches/queue", func(w http.ResponseWriter, r *http.Request) {
 		line := strings.TrimSpace(r.URL.Query().Get("line"))
 		if !production.IsValidLine(line) {
@@ -91,6 +94,44 @@ func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = views.BatchSequencePanel(data).Render(r.Context(), w)
+		_ = views.ActiveBatchAlerts(data, true).Render(r.Context(), w)
+	})
+
+	// Live HTMX partial for active batch alerts (Timkontroll timer & lid-change banner)
+	mux.HandleFunc("GET /batches/alerts", func(w http.ResponseWriter, r *http.Request) {
+		line := strings.TrimSpace(r.URL.Query().Get("line"))
+		if !production.IsValidLine(line) {
+			line = "B02"
+		}
+		data, err := loadWorkspaceData(r.Context(), pool, line, "operator", "")
+		if err != nil {
+			log.Printf("load batch alerts (%s): %v", line, err)
+			http.Error(w, "Databasfel", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_ = views.ActiveBatchAlerts(data, false).Render(r.Context(), w)
+	})
+
+	// Live HTMX partial for single-batch mobile Timkontroll timer (empties automatically when batch stops)
+	mux.HandleFunc("GET /batches/{id}/timer", func(w http.ResponseWriter, r *http.Request) {
+		batchID, err := parseBatchIDPath(r)
+		if err != nil {
+			http.Error(w, "Ogiltigt batch-ID", http.StatusBadRequest)
+			return
+		}
+		batch, err := queryBatchDetail(r.Context(), pool, batchID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if err != nil {
+			log.Printf("query batch timer %d: %v", batchID, err)
+			http.Error(w, "Databasfel", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_ = views.ControlTimerBanner(batch).Render(r.Context(), w)
 	})
 
 	// Start a new batch from the strict sequence queue
@@ -351,6 +392,39 @@ func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			log.Printf("render batch live status %d: %v", batchID, err)
 		}
 	})
+
+	// Admin-only recovery: re-baseline batches.start_count to the machine's latest total_cans
+	// after a PLC/Node-RED counter reset, preserving any already-logged display progress.
+	mux.Handle("POST /batches/{id}/sync-odometer", auth.RequireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		batchID, err := parseBatchIDPath(r)
+		if err != nil {
+			http.Error(w, "Ogiltigt batch-ID", http.StatusBadRequest)
+			return
+		}
+		if err := syncBatchOdometerBaseline(r.Context(), pool, batchID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				http.Error(w, "Batch hittades inte", http.StatusNotFound)
+				return
+			}
+			if errors.Is(err, errNoOdometerTelemetry) {
+				http.Error(w, "Ingen aktuell maskindata (total_cans) tillgänglig för linjen.", http.StatusConflict)
+				return
+			}
+			log.Printf("sync odometer batch %d: %v", batchID, err)
+			http.Error(w, "Kunde inte synka räkneverk", http.StatusInternalServerError)
+			return
+		}
+		batch, err := queryBatchDetail(r.Context(), pool, batchID)
+		if err != nil {
+			http.Error(w, "Batch hittades inte", http.StatusNotFound)
+			return
+		}
+		status := loadBatchLiveStatus(r.Context(), pool, batch, nil)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if err := views.ActiveBatchLiveStatusContent(status).Render(r.Context(), w); err != nil {
+			log.Printf("render synced batch live status %d: %v", batchID, err)
+		}
+	})))
 
 	// Handover vs. Finish batch
 	mux.HandleFunc("POST /batches/{id}/finish", func(w http.ResponseWriter, r *http.Request) {
@@ -646,6 +720,18 @@ func loadWorkspaceData(ctx context.Context, pool *pgxpool.Pool, selectedLine, ac
 		return out, err
 	}
 
+	if out.ActiveBatch == nil {
+		if phases, pErr := ListLookupOptions(ctx, pool, lookupCategoryBetweenBatchPhase); pErr == nil {
+			out.BetweenBatchPhases = phases
+		}
+		if activities, aErr := ListLookupOptions(ctx, pool, lookupCategoryBetweenBatchActivity); aErr == nil {
+			out.BetweenBatchActivities = activities
+		}
+		if bbStop, sErr := queryActiveBetweenBatchStop(ctx, pool, selectedLine); sErr == nil {
+			out.ActiveBetweenBatchStop = bbStop
+		}
+	}
+
 	// Load strict sequence queue for selectedLine
 	queued, err := queryQueuedOrdersForLine(ctx, pool, selectedLine, year, week, now)
 	if err != nil {
@@ -860,12 +946,17 @@ func startBatchFromForm(ctx context.Context, pool *pgxpool.Pool, line string, va
 		return "", err
 	}
 
-	// 6. Close any open stop on the shift OR auto-log Sortbyte gap from previous batch
+	// 6. Close any open stop on the shift OR open between-batch stop on this line,
+	//    otherwise auto-log Sortbyte gap from previous batch
 	var openStopCount int
 	_ = tx.QueryRow(
 		ctx,
-		`SELECT count(*) FROM stops WHERE shift_id = $1 AND ended_at IS NULL AND COALESCE(extra->>'Stop', '') = ''`,
+		`SELECT count(*) FROM stops
+		 WHERE (shift_id = $1 OR (line = $2 AND batch_id IS NULL))
+		   AND ended_at IS NULL
+		   AND COALESCE(extra->>'Stop', '') = ''`,
 		shiftID,
+		line,
 	).Scan(&openStopCount)
 
 	var prevStopTime string
@@ -875,9 +966,12 @@ func startBatchFromForm(ctx context.Context, pool *pgxpool.Pool, line string, va
 			`UPDATE stops
 			 SET ended_at = NOW(),
 			     duration_min = GREATEST(0, ROUND(EXTRACT(EPOCH FROM (NOW() - started_at)) / 60.0))::int,
-			     extra = extra || jsonb_build_object('Stop', $2::text)
-			 WHERE shift_id = $1 AND ended_at IS NULL AND COALESCE(extra->>'Stop', '') = ''`,
+			     extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object('Stop', $3::text)
+			 WHERE (shift_id = $1 OR (line = $2 AND batch_id IS NULL))
+			   AND ended_at IS NULL
+			   AND COALESCE(extra->>'Stop', '') = ''`,
 			shiftID,
+			line,
 			startHm,
 		)
 	} else {
@@ -920,39 +1014,63 @@ func startBatchFromForm(ctx context.Context, pool *pgxpool.Pool, line string, va
 		return "", fmt.Errorf("skapa batch: %w", err)
 	}
 
+	if rawImgID := strings.TrimSpace(values.Get("lid_batch_no_image_id")); rawImgID != "" {
+		if imgID, parseErr := strconv.ParseInt(rawImgID, 10, 64); parseErr == nil && imgID > 0 {
+			_, _ = tx.Exec(
+				ctx,
+				`UPDATE traceability_images SET batch_id = $1 WHERE id = $2 AND batch_id IS NULL`,
+				newBatchID,
+				imgID,
+			)
+		}
+	}
+
 	if orderID != nil {
 		if _, err := tx.Exec(ctx, `UPDATE production_orders SET status = 'Pågående', updated_at = NOW() WHERE id = $1`, *orderID); err != nil {
 			return "", fmt.Errorf("uppdatera orderstatus: %w", err)
 		}
 	}
 
-	// Auto-Sortbyte stop for time gap between consecutive batches on same shift
+	// Auto-Sortbyte stop for time gap between consecutive batches on same shift (fallback if no open between-batch stop existed)
 	autoMsg := fmt.Sprintf("Batch %s startad", batchNumber)
 	if prevStopTime != "" {
 		if durStr, mins, ok := production.CalcHmDiff(prevStopTime, startHm); ok && mins >= 1 {
+			defPhase, defAct := defaultBetweenBatchOptions(ctx, tx)
+			defReason := formatBetweenBatchReason(defPhase.Label, defAct.Label)
 			sortExtra, _ := json.Marshal(map[string]any{
-				"Type":        "Sortbyte",
-				"Start":       prevStopTime,
-				"Stop":        startHm,
-				"Duration":    durStr,
-				"Banco_Art":   bancoArt,
-				"Date":        todayDate,
-				"auto_logged": true,
+				"Type":          defPhase.Label,
+				"Start":         prevStopTime,
+				"Stop":          startHm,
+				"Duration":      durStr,
+				"Banco_Art":     bancoArt,
+				"Date":          todayDate,
+				"Line":          line,
+				"phase_code":    defPhase.Code,
+				"activity_code": defAct.Code,
+				"auto_logged":   true,
 			})
 			_, err = tx.Exec(
 				ctx,
-				`INSERT INTO stops (batch_id, shift_id, started_at, ended_at, duration_min, reason, stop_type, extra)
-				 VALUES ($1, $2, NOW() - ($3 * interval '1 minute'), NOW(), $3, 'Automatiskt sortbyte mellan batcher', 'Sortbyte', $4::jsonb)`,
+				`INSERT INTO stops (batch_id, shift_id, line, started_at, ended_at, duration_min, reason, stop_type, phase_code, activity_code, extra)
+				 VALUES ($1, $2, $3, NOW() - ($4 * interval '1 minute'), NOW(), $4, $5, $6, $7, $8, $9::jsonb)`,
 				newBatchID,
 				shiftID,
+				line,
 				mins,
+				defReason,
+				defPhase.Label,
+				defPhase.Code,
+				defAct.Code,
 				string(sortExtra),
 			)
 			if err == nil {
-				autoMsg = fmt.Sprintf("Batch %s startad (Sortbyte %d min loggat)", batchNumber, mins)
+				autoMsg = fmt.Sprintf("Batch %s startad (%s %d min loggat)", batchNumber, defReason, mins)
 			}
 		}
 	}
+
+	// Notify open Batchlogg tabs so Batchsekvens and Timkontroll timer sync immediately
+	_, _ = tx.Exec(ctx, `SELECT pg_notify('orders_updated', $1)`, line)
 
 	if err := tx.Commit(ctx); err != nil {
 		return "", fmt.Errorf("commit batch start: %w", err)
@@ -1162,6 +1280,11 @@ func finishOrHandoverBatch(ctx context.Context, pool *pgxpool.Pool, batchID int6
 		if err != nil {
 			return line, "", fmt.Errorf("skapa del 2 vid överlämning: %w", err)
 		}
+	} else {
+		// Automatically open a between-batch stop with default lookup options (e.g. "Sortbyte - Sköljning")
+		if _, err := createAutoBetweenBatchStopTx(ctx, tx, line, shiftID, stopHm, now.Format("2006-01-02")); err != nil {
+			return line, "", fmt.Errorf("öppna automatiskt stopp mellan batcher: %w", err)
+		}
 	}
 
 	// Update production_orders cumulative result & status (Pågående on handover, Klar/Pågående on finish)
@@ -1191,6 +1314,9 @@ func finishOrHandoverBatch(ctx context.Context, pool *pgxpool.Pool, batchID int6
 			return line, "", fmt.Errorf("uppdatera order: %w", err)
 		}
 	}
+
+	// Notify open Batchlogg tabs so Batchsekvens and Timkontroll timer immediately clear/update
+	_, _ = tx.Exec(ctx, `SELECT pg_notify('orders_updated', $1)`, line)
 
 	if err := tx.Commit(ctx); err != nil {
 		return line, "", err
@@ -1733,6 +1859,8 @@ func buildBatchLiveStatus(batch views.BatchDetail, fallbackProduced int, latestC
 		Produced:     produced,
 		Percent:      pct,
 		BrixSpecHint: batch.BrixSpec.Hint,
+		CounterReset: odo.CounterReset,
+		OdometerHint: odo.Hint,
 	}
 	if latestBrix != nil && !math.IsNaN(*latestBrix) {
 		status.HasLiveBrix = true
@@ -2323,7 +2451,7 @@ func queryBatchControls(ctx context.Context, pool *pgxpool.Pool, batch views.Bat
 	sql := `
 		SELECT
 			c.id,
-			to_char(c.logged_at AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD HH24:MI'),
+			to_char(c.logged_at AT TIME ZONE 'Europe/Stockholm', 'DD-MM-YYYY HH24:MI'),
 			COALESCE(
 				NULLIF(LEFT(c.extra->>'Time', 5), ''),
 				to_char(c.logged_at AT TIME ZONE 'Europe/Stockholm', 'HH24:MI')

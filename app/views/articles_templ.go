@@ -1766,9 +1766,9 @@ func ArticlesChangeLogTab(data ArticleListData) templ.Component {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var97 string
-				templ_7745c5c3_Var97, templ_7745c5c3_Err = templ.JoinStringErrs(l.ChangedAt)
+				templ_7745c5c3_Var97, templ_7745c5c3_Err = templ.JoinStringErrs(formatDateTimeStr(l.ChangedAt))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/articles.templ`, Line: 496, Col: 107}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/articles.templ`, Line: 496, Col: 126}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var97))
 				if templ_7745c5c3_Err != nil {
@@ -2144,9 +2144,9 @@ func ArticleDetailPage(a ArticleDetail, flashMsg string, errMsg string) templ.Co
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var122 string
-				templ_7745c5c3_Var122, templ_7745c5c3_Err = templ.JoinStringErrs(a.CreatedAt)
+				templ_7745c5c3_Var122, templ_7745c5c3_Err = templ.JoinStringErrs(formatDateStr(a.CreatedAt))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/articles.templ`, Line: 563, Col: 117}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/articles.templ`, Line: 563, Col: 132}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var122))
 				if templ_7745c5c3_Err != nil {
@@ -2163,9 +2163,9 @@ func ArticleDetailPage(a ArticleDetail, flashMsg string, errMsg string) templ.Co
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var123 string
-				templ_7745c5c3_Var123, templ_7745c5c3_Err = templ.JoinStringErrs(a.UpdatedAt)
+				templ_7745c5c3_Var123, templ_7745c5c3_Err = templ.JoinStringErrs(formatDateTimeStr(a.UpdatedAt))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/articles.templ`, Line: 566, Col: 121}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/articles.templ`, Line: 566, Col: 140}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var123))
 				if templ_7745c5c3_Err != nil {
@@ -2360,7 +2360,7 @@ func ArticleDetailPage(a ArticleDetail, flashMsg string, errMsg string) templ.Co
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = kvBox(fmt.Sprintf("Bäst före (+%d dagar från idag)", a.BBDays), a.BBFPreview, true, true).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = kvBox(fmt.Sprintf("Bäst före (+%d dagar från idag)", a.BBDays), formatDateStr(a.BBFPreview), true, true).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2545,9 +2545,9 @@ func ArticleDetailPage(a ArticleDetail, flashMsg string, errMsg string) templ.Co
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var135 string
-					templ_7745c5c3_Var135, templ_7745c5c3_Err = templ.JoinStringErrs(l.ChangedAt)
+					templ_7745c5c3_Var135, templ_7745c5c3_Err = templ.JoinStringErrs(formatDateTimeStr(l.ChangedAt))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/articles.templ`, Line: 735, Col: 108}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/articles.templ`, Line: 735, Col: 127}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var135))
 					if templ_7745c5c3_Err != nil {

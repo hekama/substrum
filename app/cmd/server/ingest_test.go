@@ -116,6 +116,7 @@ func TestLiveTestAndAdminMachineDebugViews(t *testing.T) {
 			`line-1`,
 			`status`,
 			`420`,
+			`26-12-2026 09:45`,
 		} {
 			if !strings.Contains(html, want) {
 				t.Errorf("LiveTestPage HTML missing %q", want)

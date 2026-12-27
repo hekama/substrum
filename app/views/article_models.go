@@ -300,7 +300,7 @@ func articleFormAlpineData(a ArticleDetail) string {
 			const days = Number(this.bbDays) > 0 ? Number(this.bbDays) : 546;
 			const d = new Date();
 			d.setDate(d.getDate() + days);
-			return d.toISOString().slice(0, 10);
+			return String(d.getDate()).padStart(2, '0') + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + d.getFullYear();
 		},
 		unitsPerPallet() {
 			const a = Number(this.dfpSize) || 0;

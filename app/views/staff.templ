@@ -323,7 +323,7 @@ templ ScheduleCellModal(m ScheduleCellModalData) {
 					<div class="flex items-center gap-2 flex-wrap">
 						<span class="rounded bg-slate-900 dark:bg-slate-700 px-2 py-0.5 font-mono text-xs font-bold text-white">{ m.Line }</span>
 						<span class="font-bold text-slate-900 dark:text-slate-100">{ m.ShiftType }</span>
-						<span class="text-xs font-mono text-slate-500 dark:text-slate-400">{ m.Date }</span>
+						<span class="text-xs font-mono text-slate-500 dark:text-slate-400">{ formatDateStr(m.Date) }</span>
 						<span class="text-xs text-slate-500 dark:text-slate-400">({ production.ShiftTimeRange(m.ShiftType) })</span>
 					</div>
 					<p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Skiftlagsbyggare · Välj operatör per position. <strong>Op1 är alltid Skiftledare.</strong></p>
@@ -580,7 +580,7 @@ templ StaffBuilderTab(data StaffPlannerData) {
 						<input type="hidden" name="week" value={ data.WeekKey }/>
 						<select name="date" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-2 font-semibold text-slate-900 dark:text-slate-100">
 							for _, d := range data.Days {
-								<option value={ d.ISO } selected?={ d.ISO == data.Builder.Date }>{ d.ShortLabel } ({ d.ISO })</option>
+								<option value={ d.ISO } selected?={ d.ISO == data.Builder.Date }>{ d.ShortLabel } ({ formatDateStr(d.ISO) })</option>
 							}
 						</select>
 						<select name="line" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-2 font-mono font-bold text-slate-900 dark:text-slate-100">
@@ -627,7 +627,7 @@ templ CrewBuilderPanel(m ScheduleCellModalData) {
 			<div class="flex flex-wrap items-center gap-2 text-xs">
 				<span class="rounded bg-slate-900 dark:bg-slate-700 px-2 py-0.5 font-mono font-bold text-white">{ m.Line }</span>
 				<span class="font-bold text-slate-900 dark:text-slate-100">{ m.ShiftType }</span>
-				<span class="font-mono text-slate-600 dark:text-slate-400">{ m.Date }</span>
+				<span class="font-mono text-slate-600 dark:text-slate-400">{ formatDateStr(m.Date) }</span>
 				<span class="text-slate-400 dark:text-slate-500">·</span>
 				<span class="text-slate-600 dark:text-slate-400">{ production.ShiftTimeRange(m.ShiftType) }</span>
 			</div>
@@ -637,7 +637,7 @@ templ CrewBuilderPanel(m ScheduleCellModalData) {
 		<!-- Live Availability & Conflict Pool (Click-to-Assign without DnD) -->
 		<div class="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3.5 space-y-2.5" x-data="{ poolSearch: '' }">
 			<div class="flex items-center justify-between gap-2">
-				<h3 class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Personalstatus ({ m.Date })</h3>
+				<h3 class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Personalstatus ({ formatDateStr(m.Date) })</h3>
 				<span class="text-[11px] text-slate-500 dark:text-slate-400">{ strconv.Itoa(len(m.Available)) } aktiva</span>
 			</div>
 			<input

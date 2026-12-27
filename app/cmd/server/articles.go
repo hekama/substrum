@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"substrum/internal/events"
+	"substrum/internal/format"
 	"substrum/internal/production"
 	"substrum/views"
 )
@@ -947,8 +948,8 @@ func queryFilteredArticles(ctx context.Context, pool *pgxpool.Pool, f views.Arti
 			COALESCE(can_label_image, ''),
 			COALESCE(notes, ''),
 			COALESCE(editor, ''),
-			to_char(created_at AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD'),
-			to_char(updated_at AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD HH24:MI')
+			to_char(created_at AT TIME ZONE 'Europe/Stockholm', 'DD-MM-YYYY'),
+			to_char(updated_at AT TIME ZONE 'Europe/Stockholm', 'DD-MM-YYYY HH24:MI')
 		FROM articles
 		WHERE (
 			($1 = 'validate' AND active = TRUE AND status <> 'Godkänd')
@@ -1100,8 +1101,8 @@ func queryArticleDetail(ctx context.Context, pool *pgxpool.Pool, bancoArt string
 			COALESCE(can_label_image, ''),
 			COALESCE(notes, ''),
 			COALESCE(editor, ''),
-			to_char(created_at AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD'),
-			to_char(updated_at AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD HH24:MI')
+			to_char(created_at AT TIME ZONE 'Europe/Stockholm', 'DD-MM-YYYY'),
+			to_char(updated_at AT TIME ZONE 'Europe/Stockholm', 'DD-MM-YYYY HH24:MI')
 		FROM articles
 		WHERE banco_art = $1
 	`
@@ -1189,7 +1190,7 @@ func enrichArticleDerived(a *views.ArticleDetail, now time.Time) {
 	if a.BBDays <= 0 {
 		a.BBDays = production.DefaultBBDays
 	}
-	a.BBFPreview = production.CalculateBBF(now, a.BBDays)
+	a.BBFPreview = format.FormatDateString(production.CalculateBBF(now, a.BBDays))
 	a.JulianToday = production.CalcJulianDate(now)
 	a.IsFazer = strings.Contains(strings.ToLower(a.Brand), "fazer")
 	if a.DFPSize > 0 && a.DFPsPerPallet > 0 {
@@ -1282,7 +1283,7 @@ func queryArticleChangeLogs(ctx context.Context, pool *pgxpool.Pool, bancoArt st
 			COALESCE(old_value, ''),
 			COALESCE(new_value, ''),
 			COALESCE(changed_by, ''),
-			to_char(changed_at AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD HH24:MI')
+			to_char(changed_at AT TIME ZONE 'Europe/Stockholm', 'DD-MM-YYYY HH24:MI')
 		 FROM change_log
 		 WHERE ($1 = '' OR record_id = $1)
 		 ORDER BY changed_at DESC, id DESC

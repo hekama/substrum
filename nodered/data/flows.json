@@ -84,10 +84,12 @@
         "topic": "",
         "payload": "",
         "payloadType": "date",
-        "x": 150,
-        "y": 140,
+        "x": 170,
+        "y": 280,
         "wires": [
-            []
+            [
+                "n_func_b02_sim"
+            ]
         ]
     }
 ]

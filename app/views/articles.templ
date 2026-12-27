@@ -493,7 +493,7 @@ templ ArticlesChangeLogTab(data ArticleListData) {
 				<tbody class="divide-y divide-slate-100 dark:divide-slate-800/70">
 					for _, l := range data.ChangeLogs {
 						<tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50 align-top">
-							<td class="px-3.5 py-2 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">{ l.ChangedAt }</td>
+							<td class="px-3.5 py-2 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">{ formatDateTimeStr(l.ChangedAt) }</td>
 							<td class="px-3.5 py-2 whitespace-nowrap">
 								<span class="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-medium text-slate-600 dark:text-slate-300">{ l.TableName }</span>
 							</td>
@@ -560,10 +560,10 @@ templ ArticleDetailPage(a ArticleDetail, flashMsg string, errMsg string) {
 							<span>Märke: <strong class="text-slate-800 dark:text-slate-200 print:text-slate-900">{ valOrDash(a.Brand) }</strong></span>
 							<span>Redigerad av: <strong class="text-slate-800 dark:text-slate-200 print:text-slate-900">{ valOrDash(a.Editor) }</strong></span>
 							if a.CreatedAt != "" {
-								<span>Skapad: <strong class="font-mono text-slate-700 dark:text-slate-300 print:text-slate-800">{ a.CreatedAt }</strong></span>
+								<span>Skapad: <strong class="font-mono text-slate-700 dark:text-slate-300 print:text-slate-800">{ formatDateStr(a.CreatedAt) }</strong></span>
 							}
 							if a.UpdatedAt != "" {
-								<span>Uppdaterad: <strong class="font-mono text-slate-700 dark:text-slate-300 print:text-slate-800">{ a.UpdatedAt }</strong></span>
+								<span>Uppdaterad: <strong class="font-mono text-slate-700 dark:text-slate-300 print:text-slate-800">{ formatDateTimeStr(a.UpdatedAt) }</strong></span>
 							}
 						</div>
 					</div>
@@ -642,7 +642,7 @@ templ ArticleDetailPage(a ArticleDetail, flashMsg string, errMsg string) {
 					@kvBox("Kunds artnr", valOrDash(a.CustomerArt), true, false)
 					@kvBox("Kundens benämning (Etikett)", firstOrDefault(a.NamePrint, a.Name), false, false)
 					@kvBox("Batch-prefix", firstOrDefault(a.BatchPrefix, a.BancoArt), true, false)
-					@kvBox(fmt.Sprintf("Bäst före (+%d dagar från idag)", a.BBDays), a.BBFPreview, true, true)
+					@kvBox(fmt.Sprintf("Bäst före (+%d dagar från idag)", a.BBDays), formatDateStr(a.BBFPreview), true, true)
 					if a.IsFazer {
 						@kvBox("Julianskt datum (Fazer, idag)", a.JulianToday, true, true)
 					}
@@ -732,7 +732,7 @@ templ ArticleDetailPage(a ArticleDetail, flashMsg string, errMsg string) {
 							<tbody class="divide-y divide-slate-100 dark:divide-slate-800/70">
 								for _, l := range a.ChangeLogs {
 									<tr class="align-top">
-										<td class="px-3 py-2 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">{ l.ChangedAt }</td>
+										<td class="px-3 py-2 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">{ formatDateTimeStr(l.ChangedAt) }</td>
 										<td class="px-3 py-2 font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">{ l.Action }</td>
 										<td class="px-3 py-2 text-slate-500 dark:text-slate-400 max-w-xs break-words">{ valOrDash(l.OldValue) }</td>
 										<td class="px-3 py-2 text-slate-900 dark:text-slate-100 max-w-xs break-words">{ valOrDash(l.NewValue) }</td>

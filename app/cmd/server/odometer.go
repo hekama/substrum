@@ -1,9 +1,15 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strconv"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+var errNoOdometerTelemetry = errors.New("no odometer telemetry available")
 
 // OdometerResult captures both internal hardware odometer snapshots and
 // operator-facing zero-based / seamless-handover batch totals.
@@ -16,6 +22,7 @@ type OdometerResult struct {
 	DisplayTotal      *int64 `json:"display_total"`
 	Produced          string `json:"produced"`
 	Hint              string `json:"hint"`
+	CounterReset      bool   `json:"counter_reset,omitempty"`
 }
 
 // computeOdometer calculates part_produced and display_total from the batch's
@@ -65,6 +72,7 @@ func computeOdometer(displayStartCount int64, startCount, endCount, latest *int6
 		return res
 	}
 	if *latest < *startCount {
+		res.CounterReset = true
 		res.Hint = "Räkneverket verkar ha nollställts — ange antal manuellt."
 		return res
 	}
@@ -87,4 +95,68 @@ func computeOdometer(displayStartCount int64, startCount, endCount, latest *int6
 func computeOdometerSuggestion(startCount, latest *int64) (string, string) {
 	res := computeOdometer(0, startCount, nil, latest)
 	return res.Produced, res.Hint
+}
+
+// syncBatchOdometerBaseline re-baselines batches.start_count to the machine's current
+// latest total_cans after a PLC/Node-RED counter reset, while preserving any existing
+// display_start_count or already-logged QC/batch progress so progress never goes backwards.
+func syncBatchOdometerBaseline(ctx context.Context, pool *pgxpool.Pool, batchID int64) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin sync odometer tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var line string
+	var displayStart int64
+	var producedUnits int
+	err = tx.QueryRow(
+		ctx,
+		`SELECT COALESCE(line, extra->>'Line', ''), display_start_count, produced_units
+		 FROM batches WHERE id = $1`,
+		batchID,
+	).Scan(&line, &displayStart, &producedUnits)
+	if err != nil {
+		return err
+	}
+
+	latest, err := GetLatestTotalCans(ctx, tx, line)
+	if err != nil {
+		return fmt.Errorf("lookup latest total_cans for %q: %w", line, err)
+	}
+	if latest == nil {
+		return errNoOdometerTelemetry
+	}
+
+	preservedDisplay := displayStart
+	if int64(producedUnits) > preservedDisplay {
+		preservedDisplay = int64(producedUnits)
+	}
+	var maxCtrl int64
+	if err := tx.QueryRow(
+		ctx,
+		`SELECT COALESCE(MAX((extra->>'Cur_Amount')::bigint), 0)
+		 FROM batch_controls
+		 WHERE batch_id = $1 AND (extra->>'Cur_Amount') ~ '^[0-9]+$'`,
+		batchID,
+	).Scan(&maxCtrl); err == nil && maxCtrl > preservedDisplay {
+		preservedDisplay = maxCtrl
+	}
+
+	if _, err := tx.Exec(
+		ctx,
+		`UPDATE batches
+		 SET start_count = $2,
+		     display_start_count = $3,
+		     extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object('Start_Count', $3::bigint),
+		     updated_at = NOW()
+		 WHERE id = $1`,
+		batchID,
+		*latest,
+		preservedDisplay,
+	); err != nil {
+		return fmt.Errorf("update synced odometer baseline: %w", err)
+	}
+
+	return tx.Commit(ctx)
 }

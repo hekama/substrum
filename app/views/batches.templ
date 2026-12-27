@@ -68,7 +68,7 @@ templ BatchloggContextMenu(data WorkspaceData) {
 							</span>
 							<span class="font-mono text-sm font-bold text-slate-900 dark:text-slate-100">{ shift.Line } · { shift.ShiftType }</span>
 							<span class="text-xs font-mono text-slate-500 dark:text-slate-400">{ shift.ShiftRef }</span>
-							<span class="text-xs text-slate-500 dark:text-slate-400">{ shift.Date }</span>
+							<span class="text-xs text-slate-500 dark:text-slate-400">{ formatDateStr(shift.Date) }</span>
 						</div>
 						<div class="flex flex-wrap gap-1.5 text-xs">
 							if shift.Crew.P01 != "" {
@@ -218,7 +218,7 @@ templ ShiftStartWizard(data WorkspaceData) {
 				<div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
 					<div>
 						<h1 class="text-lg font-bold text-slate-900 dark:text-slate-100">Starta nytt skift på { data.SelectedLine }</h1>
-						<p class="text-xs text-slate-500 dark:text-slate-400">Datum: { data.TodayDate } · Vecka { strconv.Itoa(data.CurrentWeek) }</p>
+						<p class="text-xs text-slate-500 dark:text-slate-400">Datum: { formatDateStr(data.TodayDate) } · Vecka { strconv.Itoa(data.CurrentWeek) }</p>
 					</div>
 				</div>
 				<div>
@@ -441,13 +441,8 @@ templ ActiveShiftWorkspace(data WorkspaceData) {
 			}
 		}"
 	>
-		<!-- Active Batch Alerts (1-Hour Timer & Lid-Change Warning) -->
-		if data.ActiveBatch != nil {
-			@ControlTimerBanner(*data.ActiveBatch)
-			if data.LidReminder.Status == "due" || data.LidReminder.Status == "upcoming" || data.LidReminder.Status == "acknowledged" {
-				@LidChangeBanner(data.ActiveBatch.ID, data.LidReminder)
-			}
-		}
+		<!-- Active Batch Alerts (1-Hour Timer & Lid-Change Warning, OOB-synced when batch starts/stops) -->
+		@ActiveBatchAlerts(data, false)
 		<!-- Main 2-Column P01 Workspace Grid -->
 		<div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
 			<!-- Left Column (7 cols): Unified Batchsekvens (Finished -> Active -> Planned) + Quality Controls -->
@@ -719,7 +714,12 @@ templ ActiveShiftWorkspace(data WorkspaceData) {
 						</div>
 						<div>
 							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Batchnr lock (valfri)</label>
-							<input name="lid_batch_no" type="text" placeholder="t.ex. Silver 261007L21" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+							<ui-gemini-input
+								name="lid_batch_no"
+								placeholder="t.ex. Silver 261007L21"
+								extract-type="lid_batch"
+								save-image
+							></ui-gemini-input>
 						</div>
 					</div>
 					<div x-data>
@@ -834,6 +834,26 @@ templ inlineCheckSelect(name, label, val string) {
 	</div>
 }
 
+templ ActiveBatchAlerts(data WorkspaceData, oob bool) {
+	<div
+		id="active-batch-alerts"
+		if oob {
+			hx-swap-oob="outerHTML"
+		}
+		hx-get={ fmt.Sprintf("/batches/alerts?line=%s", data.SelectedLine) }
+		hx-trigger="control-saved from:body"
+		hx-swap="outerHTML"
+		class="space-y-3 empty:hidden"
+	>
+		if data.ActiveBatch != nil && data.ActiveBatch.Status == "active" && data.ActiveBatch.StopTime == "" {
+			@ControlTimerBanner(*data.ActiveBatch)
+			if data.LidReminder.Status == "due" || data.LidReminder.Status == "upcoming" || data.LidReminder.Status == "acknowledged" {
+				@LidChangeBanner(data.ActiveBatch.ID, data.LidReminder)
+			}
+		}
+	</div>
+}
+
 templ LidChangeBanner(batchID int64, r production.LidChangeReminder) {
 	if r.Status == "due" {
 		<div class="rounded-xl border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -895,7 +915,7 @@ templ ActiveBatchCard(b BatchDetail) {
 				<div class="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
 					<span>Start: <strong class="font-mono text-slate-800 dark:text-slate-100">{ valOrDash(b.StartTime) }</strong></span>
 					<span class="text-slate-300 dark:text-slate-600">·</span>
-					<span>Bäst före: <strong class="font-mono text-slate-800 dark:text-slate-100">{ valOrDash(b.BestBefore) }</strong></span>
+					<span>Bäst före: <strong class="font-mono text-slate-800 dark:text-slate-100">{ valOrDash(formatDateStr(b.BestBefore)) }</strong></span>
 					if b.BomSnapshot.LidType != "" {
 						<span class="text-slate-300 dark:text-slate-600">·</span>
 						<span>Lock: <strong class="text-slate-800 dark:text-slate-100">{ b.BomSnapshot.LidType }</strong></span>
@@ -935,6 +955,41 @@ templ ActiveBatchCard(b BatchDetail) {
 							class="w-32 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1 font-mono text-xs"
 						/>
 						<button type="submit" class="rounded bg-slate-900 dark:bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
+							Spara
+						</button>
+					</form>
+				</div>
+				<!-- Inline Lid Batch Code Viewer / Gemini Photo Scanner -->
+				<div x-data="{ editLid: false }" class="text-xs text-slate-600 dark:text-slate-400 pt-0.5">
+					<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+						<span>
+							Batchnr lock:
+							if b.LidBatchNo != "" {
+								<strong class="font-mono text-slate-800 dark:text-slate-200 ml-0.5">{ b.LidBatchNo }</strong>
+							} else {
+								<span class="italic ml-0.5">Ej angivet</span>
+							}
+						</span>
+						<button
+							type="button"
+							@click="editLid = !editLid"
+							class="text-[11px] font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+							x-text="editLid ? 'Avbryt' : 'Ändra / Fota'"
+						></button>
+					</div>
+					<form x-show="editLid" x-cloak method="POST" action={ templ.SafeURL(fmt.Sprintf("/batches/%d/update", b.ID)) } class="mt-1.5 flex items-start gap-1.5 max-w-sm">
+						<input type="hidden" name="redirect" value={ fmt.Sprintf("/batches?line=%s", b.Line) }/>
+						<div class="flex-1 min-w-0">
+							<ui-gemini-input
+								name="lid_batch_no"
+								value={ b.LidBatchNo }
+								placeholder="t.ex. Silver 261007L21"
+								extract-type="lid_batch"
+								save-image
+								batch-id={ strconv.FormatInt(b.ID, 10) }
+							></ui-gemini-input>
+						</div>
+						<button type="submit" class="shrink-0 rounded-lg bg-slate-900 dark:bg-slate-100 px-3 py-2 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
 							Spara
 						</button>
 					</form>
@@ -1037,9 +1092,11 @@ templ ActiveBatchCard(b BatchDetail) {
 	</div>
 }
 
-// ActiveBatchLiveStatusContent renders the live Brix indicator and the Antal + progress bar row
-// inside an active batch card, and is returned directly by GET /partials/batches/{id}/live-status.
+// ActiveBatchLiveStatusContent renders the live Brix indicator, counter-reset warning/sync,
+// and the Antal + progress bar row inside an active batch card, and is returned directly by
+// GET /partials/batches/{id}/live-status and POST /batches/{id}/sync-odometer.
 templ ActiveBatchLiveStatusContent(s BatchLiveStatus) {
+	{{ currentUser, loggedIn := auth.UserFromContext(ctx) }}
 	<div class="flex flex-wrap items-center gap-2 text-xs">
 		if s.HasLiveBrix && s.BrixOut {
 			<span
@@ -1072,6 +1129,31 @@ templ ActiveBatchLiveStatusContent(s BatchLiveStatus) {
 			>
 				Live Brix: <span class="font-mono">–</span>
 			</span>
+		}
+		if s.CounterReset {
+			<span
+				data-counter-reset="true"
+				class="inline-flex items-center gap-1.5 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-100/90 dark:bg-amber-950/70 px-2 py-0.5 font-semibold text-amber-950 dark:text-amber-200"
+				title={ s.OdometerHint }
+			>
+				<svg class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+					<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+					<line x1="12" y1="9" x2="12" y2="13"></line>
+					<line x1="12" y1="17" x2="12.01" y2="17"></line>
+				</svg>
+				<span>Räkneverk nollställt</span>
+			</span>
+			if loggedIn && currentUser.IsAdminUser() {
+				<button
+					type="button"
+					hx-post={ fmt.Sprintf("/batches/%d/sync-odometer", s.BatchID) }
+					hx-target={ fmt.Sprintf("#batch-live-status-%d", s.BatchID) }
+					hx-swap="innerHTML"
+					class="inline-flex items-center gap-1 rounded-md border border-amber-400 dark:border-amber-600 bg-white dark:bg-slate-800 px-2 py-0.5 text-[11px] font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-slate-700"
+				>
+					Synka räkneverk
+				</button>
+			}
 		}
 	</div>
 	if s.OrderAmount > 0 {
@@ -1141,7 +1223,14 @@ templ FinishBatchModal(b BatchDetail) {
 					<div class="grid grid-cols-2 gap-3">
 						<div>
 							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Batchnr lock</label>
-							<input name="lid_batch_no" type="text" value={ b.LidBatchNo } class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"/>
+							<ui-gemini-input
+								name="lid_batch_no"
+								value={ b.LidBatchNo }
+								placeholder="t.ex. Silver 261007L21"
+								extract-type="lid_batch"
+								save-image
+								batch-id={ strconv.FormatInt(b.ID, 10) }
+							></ui-gemini-input>
 						</div>
 						<div>
 							<label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">HL in till tank</label>
@@ -1206,7 +1295,7 @@ templ BatchesHistoryTab(data WorkspaceData) {
 									</td>
 									<td class="px-4 py-2.5 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">{ valOrDash(b.Line) }</td>
 									<td class="px-4 py-2.5 text-slate-700 dark:text-slate-300 whitespace-nowrap">
-										<span>{ valOrDash(b.BatchDate) }</span>
+										<span>{ valOrDash(formatDateStr(b.BatchDate)) }</span>
 										if b.Shift != "" {
 											<span class="ml-1 rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-xs font-medium text-slate-600 dark:text-slate-300">{ b.Shift }</span>
 										}
@@ -1254,7 +1343,7 @@ templ BatchesHistoryTab(data WorkspaceData) {
 							<tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50">
 								<td class="px-4 py-2.5 font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">{ s.ShiftRef }</td>
 								<td class="px-4 py-2.5 font-mono text-slate-700 dark:text-slate-300">{ valOrDash(s.Line) }</td>
-								<td class="px-4 py-2.5 text-slate-700 dark:text-slate-300">{ valOrDash(s.Date) } · { valOrDash(s.ShiftType) }</td>
+								<td class="px-4 py-2.5 text-slate-700 dark:text-slate-300">{ valOrDash(formatDateStr(s.Date)) } · { valOrDash(s.ShiftType) }</td>
 								<td class="px-4 py-2.5 text-slate-600 dark:text-slate-400 text-xs">{ valOrDash(s.Crew.P01) }</td>
 								<td class="px-4 py-2.5">
 									if s.Status == "active" {
@@ -1503,6 +1592,79 @@ func upcomingPlannedOrders(queued []OrderRow, active *BatchDetail) []OrderRow {
 	return out
 }
 
+templ BetweenBatchSavedBadge(phaseLabel string, activityLabel string) {
+	<span class="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+		<svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+			<polyline points="20 6 9 17 4 12"></polyline>
+		</svg>
+		<span>Sparat</span>
+	</span>
+}
+
+templ BetweenBatchCard(line string, activeStop *BetweenBatchStopView, phases []LookupOption, activities []LookupOption) {
+	<div
+		id="between-batch-card"
+		class="rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/30 px-4 py-3.5 space-y-3"
+	>
+		<div class="text-center space-y-0.5">
+			<div class="text-sm font-semibold text-slate-800 dark:text-slate-200">Ingen aktiv batch på { line }</div>
+			<p class="text-xs text-slate-500 dark:text-slate-400">Starta nästa planerade order nedan (strikt turordning).</p>
+		</div>
+		if activeStop != nil {
+			<form
+				hx-patch={ fmt.Sprintf("/machines/%s/between-batch-stop", line) }
+				hx-trigger="change"
+				hx-target="#between-batch-save-status"
+				hx-swap="innerHTML"
+				class="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-700/80"
+			>
+				<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+					<div>
+						<label for="between-batch-phase" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
+							Fas
+						</label>
+						<select
+							id="between-batch-phase"
+							name="phase"
+							class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 text-sm font-medium focus:border-teal-600 focus:outline-none"
+						>
+							for _, opt := range phases {
+								<option value={ opt.Code } selected?={ opt.Code == activeStop.PhaseCode }>{ opt.Label }</option>
+							}
+						</select>
+					</div>
+					<div>
+						<label for="between-batch-activity" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
+							Aktivitet
+						</label>
+						<select
+							id="between-batch-activity"
+							name="activity"
+							class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2.5 py-2 text-sm font-medium focus:border-teal-600 focus:outline-none"
+						>
+							for _, opt := range activities {
+								<option value={ opt.Code } selected?={ opt.Code == activeStop.ActivityCode }>{ opt.Label }</option>
+							}
+						</select>
+					</div>
+				</div>
+				<div class="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+					<span class="inline-flex items-center gap-1.5">
+						<span class="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0"></span>
+						<span>
+							Stopp pågår
+							if activeStop.StartTime != "" {
+								<span class="font-mono ml-0.5">sedan { activeStop.StartTime }</span>
+							}
+						</span>
+					</span>
+					<span id="between-batch-save-status" class="min-h-[1rem]"></span>
+				</div>
+			</form>
+		}
+	</div>
+}
+
 templ FinishedBatchCard(fb FinishedBatchItem, todayDate string) {
 	<div class="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 px-3.5 py-2.5 opacity-75 hover:opacity-100 transition-opacity">
 		<div class="min-w-0 flex-1">
@@ -1513,7 +1675,7 @@ templ FinishedBatchCard(fb FinishedBatchItem, todayDate string) {
 			</div>
 			<div class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500 dark:text-slate-400 font-mono">
 				if fb.BatchDate != "" && fb.BatchDate != todayDate {
-					<span>{ fb.BatchDate }</span>
+					<span>{ formatDateStr(fb.BatchDate) }</span>
 					<span class="text-slate-300 dark:text-slate-600">·</span>
 				}
 				<span>
@@ -1650,14 +1812,11 @@ templ BatchSequencePanel(data WorkspaceData) {
 					}
 				</div>
 			}
-			<!-- 2. Current Active Batch (middle of sequence) -->
+			<!-- 2. Current Active Batch (middle of sequence) or Between-Batch Activity Logger -->
 			if data.ActiveBatch != nil {
 				@ActiveBatchCard(*data.ActiveBatch)
 			} else {
-				<div class="rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/30 px-4 py-3.5 text-center space-y-0.5">
-					<div class="text-sm font-semibold text-slate-800 dark:text-slate-200">Ingen aktiv batch på { data.SelectedLine }</div>
-					<p class="text-xs text-slate-500 dark:text-slate-400">Starta nästa planerade order nedan (strikt turordning).</p>
-				</div>
+				@BetweenBatchCard(data.SelectedLine, data.ActiveBetweenBatchStop, data.BetweenBatchPhases, data.BetweenBatchActivities)
 			}
 			<!-- 3. Upcoming Planned Orders Below (downward progression; locked while an active batch is running) -->
 			if len(upcoming) == 0 {

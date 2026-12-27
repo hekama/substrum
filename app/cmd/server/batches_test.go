@@ -757,3 +757,60 @@ func TestBatchControlEditAndDeleteDBIntegration(t *testing.T) {
 		t.Fatalf("expected 0 rows after delete, got %d", remaining)
 	}
 }
+
+func TestControlTimerBannerRemovedWhenBatchStopped(t *testing.T) {
+	nowMs := time.Now().UnixMilli()
+
+	t.Run("active running batch renders timer with interval cleanup", func(t *testing.T) {
+		var buf bytes.Buffer
+		err := views.ActiveBatchAlerts(views.WorkspaceData{
+			SelectedLine: "B02",
+			ActiveBatch: &views.BatchDetail{
+				ID:          1133,
+				Status:      "active",
+				StartedAtMs: nowMs,
+			},
+		}, false).Render(context.Background(), &buf)
+		if err != nil {
+			t.Fatalf("render active alerts: %v", err)
+		}
+		html := buf.String()
+		for _, want := range []string{`id="active-batch-alerts"`, `data-control-timer`, `clearInterval(this._iv)`} {
+			if !strings.Contains(html, want) {
+				t.Errorf("active alerts missing %q", want)
+			}
+		}
+	})
+
+	t.Run("completed or stopped batch renders empty timer and OOB clears alert container", func(t *testing.T) {
+		var stoppedBuf bytes.Buffer
+		err := views.ControlTimerBanner(views.BatchDetail{
+			ID:          1133,
+			Status:      "completed",
+			StopTime:    "22:00",
+			StartedAtMs: nowMs,
+		}).Render(context.Background(), &stoppedBuf)
+		if err != nil {
+			t.Fatalf("render completed timer: %v", err)
+		}
+		if strings.TrimSpace(stoppedBuf.String()) != "" {
+			t.Fatalf("completed batch must not render timer, got: %s", stoppedBuf.String())
+		}
+
+		var oobBuf bytes.Buffer
+		err = views.ActiveBatchAlerts(views.WorkspaceData{
+			SelectedLine: "B02",
+			ActiveBatch:  nil,
+		}, true).Render(context.Background(), &oobBuf)
+		if err != nil {
+			t.Fatalf("render empty OOB alerts: %v", err)
+		}
+		oobHTML := oobBuf.String()
+		if !strings.Contains(oobHTML, `id="active-batch-alerts"`) || !strings.Contains(oobHTML, `hx-swap-oob="outerHTML"`) {
+			t.Fatalf("expected OOB alert clear wrapper, got: %s", oobHTML)
+		}
+		if strings.Contains(oobHTML, `data-control-timer`) {
+			t.Fatalf("empty OOB alerts must not contain timer: %s", oobHTML)
+		}
+	})
+}

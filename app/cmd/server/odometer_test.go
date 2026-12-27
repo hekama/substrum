@@ -107,6 +107,7 @@ func TestOdometerStartSnapshotAndTimkontrollDBIntegration(t *testing.T) {
 	defer func() {
 		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanCancel()
+		_, _ = pool.Exec(cleanCtx, `DELETE FROM stops WHERE line = $1`, testLine)
 		for _, id := range batchIDs {
 			_, _ = pool.Exec(cleanCtx, `DELETE FROM batches WHERE id = $1`, id)
 		}
@@ -533,6 +534,7 @@ func TestHandoverZeroBasedCountersAndFreezeDBIntegration(t *testing.T) {
 	defer func() {
 		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanCancel()
+		_, _ = pool.Exec(cleanCtx, `DELETE FROM stops WHERE line = $1`, testLine)
 		for _, id := range batchIDs {
 			_, _ = pool.Exec(cleanCtx, `DELETE FROM batches WHERE id = $1`, id)
 		}
@@ -739,5 +741,147 @@ func TestHandoverZeroBasedCountersAndFreezeDBIntegration(t *testing.T) {
 	mux.ServeHTTP(live2FrozenRec, live2FrozenReq)
 	if !strings.Contains(live2FrozenRec.Body.String(), "20 000 / 60 000 st") {
 		t.Errorf("Part 2 live-status must remain frozen at 20 000 / 60 000 st, got:\n%s", live2FrozenRec.Body.String())
+	}
+}
+
+func TestCounterResetWarningAndAdminSyncOdometerDBIntegration(t *testing.T) {
+	dbURL := os.Getenv("DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("DATABASE_URL not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	pool, err := pgxpool.New(ctx, dbURL)
+	if err != nil {
+		t.Fatalf("connect db: %v", err)
+	}
+	defer pool.Close()
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano()%10000000)
+	testLine := "S" + suffix[:4]
+	artNo := "SYN-" + suffix
+	var articleID, shiftID, batchID int64
+
+	defer func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanCancel()
+		if batchID > 0 {
+			_, _ = pool.Exec(cleanCtx, `DELETE FROM batches WHERE id = $1`, batchID)
+		}
+		if shiftID > 0 {
+			_, _ = pool.Exec(cleanCtx, `DELETE FROM shifts WHERE id = $1`, shiftID)
+		}
+		if articleID > 0 {
+			_, _ = pool.Exec(cleanCtx, `DELETE FROM articles WHERE id = $1`, articleID)
+		}
+		_, _ = pool.Exec(cleanCtx, `DELETE FROM machine_events WHERE machine_id = $1`, testLine)
+	}()
+
+	if err := pool.QueryRow(
+		ctx,
+		`INSERT INTO articles (banco_art, name, status, active, brix_nominal, co2_nominal, bb_days)
+		 VALUES ($1, 'Sync Odometer Test', 'Godkänd', TRUE, 0.70, 5.00, 365) RETURNING id`,
+		artNo,
+	).Scan(&articleID); err != nil {
+		t.Fatalf("insert test article: %v", err)
+	}
+	if err := pool.QueryRow(
+		ctx,
+		`INSERT INTO shifts (line, shift_team, shift_ref, status, data)
+		 VALUES ($1, 'FM', $2, 'active', '{"Date":"2026-12-26","Shift_Type":"FM"}'::jsonb) RETURNING id`,
+		testLine, "261226-"+testLine+"-FM",
+	).Scan(&shiftID); err != nil {
+		t.Fatalf("insert test shift: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	hub := events.NewHub()
+	broker := events.NewBroker()
+	docs := newDocumentRenderer("../../templates/documents")
+	registerIngestRoutes(mux, pool, broker, "syn-secret")
+	registerBatchRoutes(mux, pool, hub, docs)
+
+	postTotalCans := func(total int64) {
+		t.Helper()
+		body := fmt.Sprintf(`{"machine_id":%q,"event_type":"telemetry","payload":{"total_cans":%d}}`, testLine, total)
+		req := httptest.NewRequest(http.MethodPost, "/api/ingest", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-API-Key", "syn-secret")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("POST /api/ingest %d status=%d", total, rec.Code)
+		}
+	}
+
+	adminCtx := auth.WithUser(ctx, &auth.User{ID: 1, Name: "Admin", Role: "admin", IsAdmin: true})
+	opCtx := auth.WithUser(ctx, &auth.User{ID: 2, Name: "Operator", Role: "op1", IsAdmin: false})
+
+	// 1. Start batch at 60000 with Order_Amount 50000, log 4000 cans in a QC row, then simulate counter reset to 15000
+	postTotalCans(60000)
+	if _, err := startBatchFromForm(ctx, pool, testLine, url.Values{"banco_art": {artNo}}); err != nil {
+		t.Fatalf("start batch: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT id FROM batches WHERE line = $1 AND status = 'active'`, testLine).Scan(&batchID); err != nil {
+		t.Fatalf("find active batch: %v", err)
+	}
+	_, _ = pool.Exec(ctx, `UPDATE batches SET extra = extra || '{"Order_Amount": 50000}'::jsonb WHERE id = $1`, batchID)
+	_, _ = pool.Exec(ctx, `INSERT INTO batch_controls (batch_id, extra) VALUES ($1, '{"Cur_Amount": 4000}'::jsonb)`, batchID)
+
+	postTotalCans(15000)
+
+	// 2. Non-admin sees warning chip "Räkneverk nollställt" but NO "Synka räkneverk" button
+	opLiveReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/partials/batches/%d/live-status", batchID), nil).WithContext(opCtx)
+	opLiveRec := httptest.NewRecorder()
+	mux.ServeHTTP(opLiveRec, opLiveReq)
+	opHTML := opLiveRec.Body.String()
+	if !strings.Contains(opHTML, "Räkneverk nollställt") {
+		t.Fatalf("operator live-status missing Räkneverk nollställt warning:\n%s", opHTML)
+	}
+	if strings.Contains(opHTML, "Synka räkneverk") {
+		t.Errorf("operator live-status must NOT show admin-only Synka räkneverk button")
+	}
+
+	// 3. Non-admin calling POST /batches/{id}/sync-odometer gets 403 Forbidden
+	opSyncReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/batches/%d/sync-odometer", batchID), nil).WithContext(opCtx)
+	opSyncRec := httptest.NewRecorder()
+	mux.ServeHTTP(opSyncRec, opSyncReq)
+	if opSyncRec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin sync-odometer status = %d, want 403", opSyncRec.Code)
+	}
+
+	// 4. Admin sees both warning chip AND "Synka räkneverk" button
+	admLiveReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/partials/batches/%d/live-status", batchID), nil).WithContext(adminCtx)
+	admLiveRec := httptest.NewRecorder()
+	mux.ServeHTTP(admLiveRec, admLiveReq)
+	admHTML := admLiveRec.Body.String()
+	if !strings.Contains(admHTML, "Räkneverk nollställt") || !strings.Contains(admHTML, "Synka räkneverk") {
+		t.Fatalf("admin live-status missing warning or sync button:\n%s", admHTML)
+	}
+
+	// 5. Admin calls POST /batches/{id}/sync-odometer -> re-baselines start_count=15000, preserves logged 4000 in display_start_count
+	admSyncReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/batches/%d/sync-odometer", batchID), nil).WithContext(adminCtx)
+	admSyncRec := httptest.NewRecorder()
+	mux.ServeHTTP(admSyncRec, admSyncReq)
+	if admSyncRec.Code != http.StatusOK {
+		t.Fatalf("admin sync-odometer status = %d, want 200: %s", admSyncRec.Code, admSyncRec.Body.String())
+	}
+	syncHTML := admSyncRec.Body.String()
+	if strings.Contains(syncHTML, "Räkneverk nollställt") {
+		t.Errorf("warning chip should disappear after sync:\n%s", syncHTML)
+	}
+	if !strings.Contains(syncHTML, "4 000 / 50 000 st") {
+		t.Errorf("expected preserved 4 000 / 50 000 st after sync, got:\n%s", syncHTML)
+	}
+
+	// 6. New telemetry total_cans = 16500 -> live total seamlessly advances to 5500 (4000 + 1500)
+	postTotalCans(16500)
+	afterReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/partials/batches/%d/live-status", batchID), nil).WithContext(adminCtx)
+	afterRec := httptest.NewRecorder()
+	mux.ServeHTTP(afterRec, afterReq)
+	if !strings.Contains(afterRec.Body.String(), "5 500 / 50 000 st") || !strings.Contains(afterRec.Body.String(), "(11%)") {
+		t.Fatalf("expected 5 500 / 50 000 st (11%%) after sync + 1500 cans, got:\n%s", afterRec.Body.String())
 	}
 }

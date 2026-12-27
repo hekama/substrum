@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"substrum/internal/format"
 	"substrum/internal/production"
 )
 
@@ -136,6 +137,8 @@ type BatchLiveStatus struct {
 	LiveBrixText string
 	BrixOut      bool
 	BrixSpecHint string
+	CounterReset bool
+	OdometerHint string
 }
 
 type ControlRow struct {
@@ -218,17 +221,56 @@ type MachineDebugData struct {
 	LatestReading string
 }
 
+type LagerBatchOption struct {
+	BatchID     int64
+	BatchNumber string
+	BancoArt    string
+	ArticleName string
+	Line        string
+	Status      string
+	BatchDate   string
+}
+
+type LagerVerificationField struct {
+	Field     string
+	Extracted string
+	Expected  string
+	Status    string // "match", "mismatch", "missing"
+}
+
+type LagerScanView struct {
+	FallbackToActive bool
+	FallbackReason   string
+	AllMatched       bool
+	HasMismatch      bool
+	HasMissing       bool
+	Fields           []LagerVerificationField
+	ProductName      string
+	SSCC             string
+	TraysPerPallet   string
+	UnitsPerPallet   string
+	Notes            string
+	ExtractedJSON    string
+}
+
 type LagerBatchMatch struct {
-	BatchID      int64
-	BatchNumber  string
-	BancoArt     string
-	ArticleName  string
-	Line         string
-	BatchDate    string
-	Pallets      string
-	SurplusTrays string
-	UpdatedBy    string
-	UpdatedAt    string
+	BatchID          int64
+	BatchNumber      string
+	BancoArt         string
+	ArticleName      string
+	Line             string
+	Status           string
+	BatchDate        string
+	BestBefore       string
+	GTIN             string
+	GTINDfp          string
+	GTINPallet       string
+	Pallets          string
+	SurplusTrays     string
+	UpdatedBy        string
+	UpdatedAt        string
+	FlagVerifiedAt   string
+	FlagVerifiedBy   string
 }
 
 type LagerSaveResult struct {
@@ -261,6 +303,22 @@ type FinishedBatchItem struct {
 	OrderAmount   int
 }
 
+type LookupOption struct {
+	Code      string
+	Label     string
+	SortOrder int
+}
+
+type BetweenBatchStopView struct {
+	ID            int64
+	Line          string
+	PhaseCode     string
+	PhaseLabel    string
+	ActivityCode  string
+	ActivityLabel string
+	StartTime     string
+}
+
 type WorkspaceData struct {
 	SelectedLine         string
 	ActiveTab            string // "operator" or "history"
@@ -270,8 +328,11 @@ type WorkspaceData struct {
 	CurrentWeek          int
 	CurrentYear          int
 	ActiveShift          *ShiftSummary
-	ActiveBatch          *BatchDetail
-	ActiveControls       []ControlRow
+	ActiveBatch            *BatchDetail
+	ActiveBetweenBatchStop *BetweenBatchStopView
+	BetweenBatchPhases     []LookupOption
+	BetweenBatchActivities []LookupOption
+	ActiveControls         []ControlRow
 	LidReminder          production.LidChangeReminder
 	FinishedBatches      []FinishedBatchItem
 	TotalFinishedBatches int
@@ -568,6 +629,14 @@ func formatIntSV(n int) string {
 		return "-" + string(out)
 	}
 	return string(out)
+}
+
+func formatDateStr(s string) string {
+	return format.FormatDateString(s)
+}
+
+func formatDateTimeStr(s string) string {
+	return format.FormatDateTimeString(s)
 }
 
 func formatSlashDate(iso string) string {

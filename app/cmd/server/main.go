@@ -81,6 +81,7 @@ func main() {
 	docs := newDocumentRenderer("")
 
 	registerIngestRoutes(mux, pool, broker, os.Getenv("INGEST_API_KEY"))
+	registerExtractRoutes(mux, pool, extractConfigFromEnv())
 	registerLagerRoutes(mux, pool, lagerConfigFromEnv())
 	registerDocumentRoutes(mux, pool, docs)
 	registerArticleRoutes(mux, pool, hub)

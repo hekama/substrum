@@ -104,7 +104,7 @@ templ AdminMachineDebugContent(data MachineDebugData) {
 		</div>
 		if data.LatestReading != "" {
 			<span class="text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
-				Senaste: <strong class="text-slate-700 dark:text-slate-300">{ data.LatestReading }</strong>
+				Senaste: <strong class="text-slate-700 dark:text-slate-300">{ formatDateTimeStr(data.LatestReading) }</strong>
 			</span>
 		}
 	</div>
