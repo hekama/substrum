@@ -123,7 +123,7 @@ func TestLagerScanVerifyReportAndTapprapportSyncDBIntegration(t *testing.T) {
 
 	err = pool.QueryRow(
 		ctx,
-		`INSERT INTO batches (batch_number, shift_id, line, status, best_before, produced_units, extra, recept_bom_snapshot)
+		`INSERT INTO batches (batch_number, shift_id, line, status, best_before, produced_units, extra, article_snapshot)
 		 VALUES ($1, $2, 'B02', 'completed', '2027-12-26', 24000,
 		         '{"Banco_Art":"14514","Name":"GAAM Julmust","Comment":"Rör ej","Empties_Pallets":"12"}'::jsonb,
 		         '{"banco_art":"14514","name":"GAAM Julmust","gtin":"7350089451111","gtin_pallet":"17350089451118","dfp_size":24,"dfps_per_pallet":90}'::jsonb)
@@ -288,8 +288,8 @@ func TestLagerScanVerifyReportAndTapprapportSyncDBIntegration(t *testing.T) {
 	if pallets != 14 || surplus != 9 || updatedAt == nil || updatedBy != "Truckförare Test" {
 		t.Fatalf("fullgods columns = (%d, %d, %v, %q), want (14, 9, non-nil, Truckförare Test)", pallets, surplus, updatedAt, updatedBy)
 	}
-	if prodPalExtra != "14" || prodDfpsExtra != "9" {
-		t.Fatalf("extra fullgods = (%q, %q), want (14, 9)", prodPalExtra, prodDfpsExtra)
+	if prodPalExtra != "" || prodDfpsExtra != "" {
+		t.Fatalf("extra fullgods should not be synced anymore, got (%q, %q)", prodPalExtra, prodDfpsExtra)
 	}
 	if produced != 24000 || status != "completed" || comment != "Rör ej" || empPal != "12" {
 		t.Fatalf("other batch fields were mutated! produced=%d status=%q comment=%q empPal=%q", produced, status, comment, empPal)

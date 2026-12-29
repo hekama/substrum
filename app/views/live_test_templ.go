@@ -43,7 +43,15 @@ func LiveTestPage(events []MachineEventRow) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div class=\"space-y-4\"><!-- Header & Live SSE Status --><section class=\"bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3\"><div><h1 class=\"text-xl font-bold text-slate-900 dark:text-white\">Live-test · Maskinhändelser</h1><p class=\"text-xs text-slate-600 dark:text-slate-400 mt-0.5\">Node-RED → <code class=\"font-mono\">POST /api/ingest</code> → PostgreSQL <code class=\"font-mono\">LISTEN/NOTIFY</code> → <code class=\"font-mono\">GET /events</code> (SSE) → HTMX</p></div><div class=\"flex items-center gap-2.5 flex-wrap\"><span id=\"sse-status-pill\" class=\"inline-flex items-center gap-1.5 rounded-full border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:text-amber-300\"><span id=\"sse-status-dot\" class=\"h-2 w-2 rounded-full bg-amber-500\"></span> <span id=\"sse-status-text\">Ansluter till /events...</span></span> <button type=\"button\" hx-get=\"/partials/machine-events\" hx-target=\"#machine-events-table\" hx-swap=\"innerHTML\" class=\"inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700\"><svg class=\"w-3.5 h-3.5\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"23 4 23 10 17 10\"></polyline> <polyline points=\"1 20 1 14 7 14\"></polyline> <path d=\"M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15\"></path></svg> Uppdatera</button></div></section><!-- Latest SSE Notification Metadata --><div id=\"sse-last-event\" class=\"hidden rounded-xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/70 dark:bg-emerald-950/40 px-4 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-2\"><span id=\"sse-last-event-text\" class=\"font-mono truncate\"></span> <span class=\"shrink-0 font-semibold\">Realtid</span></div><!-- Latest 20 machine_events (auto-refreshed via HTMX on SSE machine_event) --><section class=\"bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden\"><div class=\"px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2\"><h2 class=\"text-sm font-bold text-slate-900 dark:text-slate-100\">Senaste 20 händelserna</h2><span class=\"text-xs text-slate-500 dark:text-slate-400 font-mono\">machine_events</span></div><div id=\"machine-events-table\" hx-get=\"/partials/machine-events\" hx-trigger=\"machine-event\" hx-swap=\"innerHTML\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div class=\"space-y-4\"><!-- Header & Live SSE Status --><section class=\"bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3\"><div><h1 class=\"text-xl font-bold text-slate-900 dark:text-white\">Live-test · Maskinhändelser</h1><p class=\"text-xs text-slate-600 dark:text-slate-400 mt-0.5\">Node-RED → <code class=\"font-mono\">POST /api/ingest</code> → PostgreSQL <code class=\"font-mono\">LISTEN/NOTIFY</code> → <code class=\"font-mono\">GET /events</code> (SSE) → HTMX</p></div><div class=\"flex items-center gap-2.5 flex-wrap\"><span id=\"sse-status-pill\" class=\"inline-flex items-center gap-1.5 rounded-full border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:text-amber-300\"><span id=\"sse-status-dot\" class=\"h-2 w-2 rounded-full bg-amber-500\"></span> <span id=\"sse-status-text\">Ansluter till /events...</span></span> <button type=\"button\" hx-get=\"/partials/machine-events\" hx-target=\"#machine-events-table\" hx-swap=\"innerHTML\" class=\"inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700\">")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = IconRefresh("w-3.5 h-3.5").Render(ctx, templ_7745c5c3_Buffer)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "Uppdatera</button></div></section><!-- Latest SSE Notification Metadata --><div id=\"sse-last-event\" class=\"hidden rounded-xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/70 dark:bg-emerald-950/40 px-4 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-2\"><span id=\"sse-last-event-text\" class=\"font-mono truncate\"></span> <span class=\"shrink-0 font-semibold\">Realtid</span></div><!-- Latest 20 machine_events (auto-refreshed via HTMX on SSE machine_event) --><section class=\"bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden\"><div class=\"px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2\"><h2 class=\"text-sm font-bold text-slate-900 dark:text-slate-100\">Senaste 20 händelserna</h2><span class=\"text-xs text-slate-500 dark:text-slate-400 font-mono\">machine_events</span></div><div id=\"machine-events-table\" hx-get=\"/partials/machine-events\" hx-trigger=\"machine-event\" hx-swap=\"innerHTML\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -51,7 +59,7 @@ func LiveTestPage(events []MachineEventRow) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "</div></section><script>\n\t\t\t\t(function () {\n\t\t\t\t\tvar pill = document.getElementById('sse-status-pill');\n\t\t\t\t\tvar dot = document.getElementById('sse-status-dot');\n\t\t\t\t\tvar text = document.getElementById('sse-status-text');\n\t\t\t\t\tvar lastBox = document.getElementById('sse-last-event');\n\t\t\t\t\tvar lastText = document.getElementById('sse-last-event-text');\n\t\t\t\t\tvar tableEl = document.getElementById('machine-events-table');\n\n\t\t\t\t\tfunction setConnected(ok) {\n\t\t\t\t\t\tif (!pill || !dot || !text) return;\n\t\t\t\t\t\tif (ok) {\n\t\t\t\t\t\t\tpill.className = 'inline-flex items-center gap-1.5 rounded-full border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:text-emerald-300';\n\t\t\t\t\t\t\tdot.className = 'h-2 w-2 rounded-full bg-emerald-500 animate-pulse';\n\t\t\t\t\t\t\ttext.textContent = 'Ansluten (SSE /events)';\n\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\tpill.className = 'inline-flex items-center gap-1.5 rounded-full border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:text-amber-300';\n\t\t\t\t\t\t\tdot.className = 'h-2 w-2 rounded-full bg-amber-500';\n\t\t\t\t\t\t\ttext.textContent = 'Återansluter till /events...';\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\n\t\t\t\t\tvar es = new EventSource('/events');\n\t\t\t\t\tes.onopen = function () {\n\t\t\t\t\t\tsetConnected(true);\n\t\t\t\t\t};\n\t\t\t\t\tes.onerror = function () {\n\t\t\t\t\t\tsetConnected(false);\n\t\t\t\t\t};\n\t\t\t\t\tes.addEventListener('machine_event', function (e) {\n\t\t\t\t\t\tsetConnected(true);\n\t\t\t\t\t\tif (lastBox && lastText) {\n\t\t\t\t\t\t\tlastBox.classList.remove('hidden');\n\t\t\t\t\t\t\tlastText.textContent = 'Senaste SSE machine_event: ' + e.data;\n\t\t\t\t\t\t}\n\t\t\t\t\t\tif (tableEl && window.htmx) {\n\t\t\t\t\t\t\twindow.htmx.trigger(tableEl, 'machine-event');\n\t\t\t\t\t\t}\n\t\t\t\t\t});\n\t\t\t\t})();\n\t\t\t</script></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "</div></section><script>\n\t\t\t\t(function () {\n\t\t\t\t\tvar pill = document.getElementById('sse-status-pill');\n\t\t\t\t\tvar dot = document.getElementById('sse-status-dot');\n\t\t\t\t\tvar text = document.getElementById('sse-status-text');\n\t\t\t\t\tvar lastBox = document.getElementById('sse-last-event');\n\t\t\t\t\tvar lastText = document.getElementById('sse-last-event-text');\n\t\t\t\t\tvar tableEl = document.getElementById('machine-events-table');\n\n\t\t\t\t\tfunction setConnected(ok) {\n\t\t\t\t\t\tif (!pill || !dot || !text) return;\n\t\t\t\t\t\tif (ok) {\n\t\t\t\t\t\t\tpill.className = 'inline-flex items-center gap-1.5 rounded-full border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:text-emerald-300';\n\t\t\t\t\t\t\tdot.className = 'h-2 w-2 rounded-full bg-emerald-500 animate-pulse';\n\t\t\t\t\t\t\ttext.textContent = 'Ansluten (SSE /events)';\n\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\tpill.className = 'inline-flex items-center gap-1.5 rounded-full border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:text-amber-300';\n\t\t\t\t\t\t\tdot.className = 'h-2 w-2 rounded-full bg-amber-500';\n\t\t\t\t\t\t\ttext.textContent = 'Återansluter till /events...';\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\n\t\t\t\t\tvar es = new EventSource('/events');\n\t\t\t\t\twindow.addEventListener('pagehide', function () {\n\t\t\t\t\t\tes.close();\n\t\t\t\t\t});\n\t\t\t\t\tes.onopen = function () {\n\t\t\t\t\t\tsetConnected(true);\n\t\t\t\t\t};\n\t\t\t\t\tes.onerror = function () {\n\t\t\t\t\t\tsetConnected(false);\n\t\t\t\t\t};\n\t\t\t\t\tes.addEventListener('machine_event', function (e) {\n\t\t\t\t\t\tsetConnected(true);\n\t\t\t\t\t\tif (lastBox && lastText) {\n\t\t\t\t\t\t\tlastBox.classList.remove('hidden');\n\t\t\t\t\t\t\tlastText.textContent = 'Senaste SSE machine_event: ' + e.data;\n\t\t\t\t\t\t}\n\t\t\t\t\t\tif (tableEl && window.htmx) {\n\t\t\t\t\t\t\twindow.htmx.trigger(tableEl, 'machine-event');\n\t\t\t\t\t\t}\n\t\t\t\t\t});\n\t\t\t\t})();\n\t\t\t</script></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -87,87 +95,87 @@ func MachineEventsTable(events []MachineEventRow) templ.Component {
 		}
 		ctx = templ.ClearChildren(ctx)
 		if len(events) == 0 {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<div class=\"px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400\">Inga maskinhändelser registrerade ännu. Skicka en <code class=\"font-mono\">POST /api/ingest</code> för att testa realtidsflödet.</div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<div class=\"px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400\">Inga maskinhändelser registrerade ännu. Skicka en <code class=\"font-mono\">POST /api/ingest</code> för att testa realtidsflödet.</div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<div class=\"overflow-x-auto\"><table class=\"min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-xs\"><thead class=\"bg-slate-50 dark:bg-slate-800/70 text-left font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300\"><tr><th class=\"px-4 py-2.5 whitespace-nowrap\">ID</th><th class=\"px-4 py-2.5 whitespace-nowrap\">Tidpunkt</th><th class=\"px-4 py-2.5 whitespace-nowrap\">Maskin</th><th class=\"px-4 py-2.5 whitespace-nowrap\">Händelsetyp</th><th class=\"px-4 py-2.5\">Payload</th></tr></thead> <tbody class=\"divide-y divide-slate-100 dark:divide-slate-800/70\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "<div class=\"overflow-x-auto\"><table class=\"min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-xs\"><thead class=\"bg-slate-50 dark:bg-slate-800/70 text-left font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300\"><tr><th class=\"px-4 py-2.5 whitespace-nowrap\">ID</th><th class=\"px-4 py-2.5 whitespace-nowrap\">Tidpunkt</th><th class=\"px-4 py-2.5 whitespace-nowrap\">Maskin</th><th class=\"px-4 py-2.5 whitespace-nowrap\">Händelsetyp</th><th class=\"px-4 py-2.5\">Payload</th></tr></thead> <tbody class=\"divide-y divide-slate-100 dark:divide-slate-800/70\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			for _, ev := range events {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "<tr class=\"hover:bg-slate-50 dark:hover:bg-slate-800/40\"><td class=\"px-4 py-2 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap\">#")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<tr class=\"hover:bg-slate-50 dark:hover:bg-slate-800/40\"><td class=\"px-4 py-2 font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap\">#")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var4 string
 				templ_7745c5c3_Var4, templ_7745c5c3_Err = templ.JoinStringErrs(strconv.FormatInt(ev.ID, 10))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/live_test.templ`, Line: 128, Col: 123}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/live_test.templ`, Line: 127, Col: 123}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var4))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</td><td class=\"px-4 py-2 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "</td><td class=\"px-4 py-2 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var5 string
 				templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(formatDateTimeStr(ev.CreatedAt))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/live_test.templ`, Line: 129, Col: 125}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/live_test.templ`, Line: 128, Col: 125}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "</td><td class=\"px-4 py-2 font-mono font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "</td><td class=\"px-4 py-2 font-mono font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var6 string
 				templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(ev.MachineID)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/live_test.templ`, Line: 130, Col: 120}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/live_test.templ`, Line: 129, Col: 120}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var6))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "</td><td class=\"px-4 py-2 whitespace-nowrap\"><span class=\"inline-flex items-center rounded-md bg-sky-100 dark:bg-sky-900/50 text-sky-800 dark:text-sky-200 px-2 py-0.5 font-mono font-semibold\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "</td><td class=\"px-4 py-2 whitespace-nowrap\"><span class=\"inline-flex items-center rounded-md bg-sky-100 dark:bg-sky-900/50 text-sky-800 dark:text-sky-200 px-2 py-0.5 font-mono font-semibold\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var7 string
 				templ_7745c5c3_Var7, templ_7745c5c3_Err = templ.JoinStringErrs(ev.EventType)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/live_test.templ`, Line: 133, Col: 23}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/live_test.templ`, Line: 132, Col: 23}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var7))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "</span></td><td class=\"px-4 py-2\"><pre class=\"font-mono text-[11px] text-slate-700 dark:text-slate-300 whitespace-pre-wrap break-all\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "</span></td><td class=\"px-4 py-2\"><pre class=\"font-mono text-[11px] text-slate-700 dark:text-slate-300 whitespace-pre-wrap break-all\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var8 string
 				templ_7745c5c3_Var8, templ_7745c5c3_Err = templ.JoinStringErrs(ev.Payload)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/live_test.templ`, Line: 137, Col: 120}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/live_test.templ`, Line: 136, Col: 120}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var8))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "</pre></td></tr>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "</pre></td></tr>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "</tbody></table></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "</tbody></table></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

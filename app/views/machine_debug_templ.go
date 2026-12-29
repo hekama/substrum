@@ -71,7 +71,7 @@ func MachineEventsBridge() templ.Component {
 			templ_7745c5c3_Var2 = templ.NopComponent
 		}
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<script>\n\t\t(function () {\n\t\t\tif (window.__substrumMachineEventsBound) return;\n\t\t\twindow.__substrumMachineEventsBound = true;\n\n\t\t\tvar debugTimer = null;\n\t\t\tvar batchTimers = {};\n\n\t\t\tfunction scheduleDebugRefresh() {\n\t\t\t\tif (debugTimer) return;\n\t\t\t\tdebugTimer = window.setTimeout(function () {\n\t\t\t\t\tdebugTimer = null;\n\t\t\t\t\tvar el = document.querySelector('[data-machine-debug]');\n\t\t\t\t\tif (el && window.htmx) {\n\t\t\t\t\t\twindow.htmx.trigger(el, 'machine-debug-refresh');\n\t\t\t\t\t}\n\t\t\t\t}, 150);\n\t\t\t}\n\n\t\t\tfunction scheduleBatchRefresh(machineId) {\n\t\t\t\tvar nodes = document.querySelectorAll('[data-batch-live-status]');\n\t\t\t\tnodes.forEach(function (node) {\n\t\t\t\t\tvar targetMachine = node.getAttribute('data-machine-id') || '';\n\t\t\t\t\tif (machineId && targetMachine && targetMachine !== machineId) return;\n\t\t\t\t\tvar key = node.id || targetMachine || 'default';\n\t\t\t\t\tif (batchTimers[key]) return;\n\t\t\t\t\tbatchTimers[key] = window.setTimeout(function () {\n\t\t\t\t\t\tdelete batchTimers[key];\n\t\t\t\t\t\tvar cur = node.id ? document.getElementById(node.id) : node;\n\t\t\t\t\t\tif (cur && window.htmx) {\n\t\t\t\t\t\t\twindow.htmx.trigger(cur, 'batch-live-refresh');\n\t\t\t\t\t\t}\n\t\t\t\t\t}, 150);\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tvar es = new EventSource('/events');\n\t\t\twindow.__substrumMachineES = es;\n\t\t\tes.addEventListener('machine_event', function (evt) {\n\t\t\t\tvar machineId = '';\n\t\t\t\tif (evt && evt.data) {\n\t\t\t\t\ttry {\n\t\t\t\t\t\tvar parsed = JSON.parse(evt.data);\n\t\t\t\t\t\tif (parsed && parsed.machine_id) machineId = String(parsed.machine_id);\n\t\t\t\t\t} catch (_) {}\n\t\t\t\t}\n\t\t\t\tscheduleDebugRefresh();\n\t\t\t\tscheduleBatchRefresh(machineId);\n\t\t\t});\n\t\t})();\n\t</script>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<script>\n\t\t(function () {\n\t\t\tif (window.__substrumMachineEventsBound) return;\n\t\t\twindow.__substrumMachineEventsBound = true;\n\n\t\t\tvar debugTimer = null;\n\t\t\tvar batchTimers = {};\n\n\t\t\tfunction scheduleDebugRefresh() {\n\t\t\t\tif (debugTimer) return;\n\t\t\t\tdebugTimer = window.setTimeout(function () {\n\t\t\t\t\tdebugTimer = null;\n\t\t\t\t\tvar el = document.querySelector('[data-machine-debug]');\n\t\t\t\t\tif (el && window.htmx) {\n\t\t\t\t\t\twindow.htmx.trigger(el, 'machine-debug-refresh');\n\t\t\t\t\t}\n\t\t\t\t}, 150);\n\t\t\t}\n\n\t\t\tfunction scheduleBatchRefresh(machineId) {\n\t\t\t\tvar nodes = document.querySelectorAll('[data-batch-live-status]');\n\t\t\t\tnodes.forEach(function (node) {\n\t\t\t\t\tvar targetMachine = node.getAttribute('data-machine-id') || '';\n\t\t\t\t\tif (machineId && targetMachine && targetMachine !== machineId) return;\n\t\t\t\t\tvar key = node.id || targetMachine || 'default';\n\t\t\t\t\tif (batchTimers[key]) return;\n\t\t\t\t\tbatchTimers[key] = window.setTimeout(function () {\n\t\t\t\t\t\tdelete batchTimers[key];\n\t\t\t\t\t\tvar cur = node.id ? document.getElementById(node.id) : node;\n\t\t\t\t\t\tif (cur && window.htmx) {\n\t\t\t\t\t\t\twindow.htmx.trigger(cur, 'batch-live-refresh');\n\t\t\t\t\t\t}\n\t\t\t\t\t}, 150);\n\t\t\t\t});\n\t\t\t}\n\n\t\t\tvar es = new EventSource('/events');\n\t\t\twindow.__substrumMachineES = es;\n\t\t\twindow.addEventListener('pagehide', function () {\n\t\t\t\tes.close();\n\t\t\t\twindow.__substrumMachineEventsBound = false;\n\t\t\t});\n\t\t\tes.addEventListener('machine_event', function (evt) {\n\t\t\t\tvar machineId = '';\n\t\t\t\tif (evt && evt.data) {\n\t\t\t\t\ttry {\n\t\t\t\t\t\tvar parsed = JSON.parse(evt.data);\n\t\t\t\t\t\tif (parsed && parsed.machine_id) machineId = String(parsed.machine_id);\n\t\t\t\t\t} catch (_) {}\n\t\t\t\t}\n\t\t\t\tscheduleDebugRefresh();\n\t\t\t\tscheduleBatchRefresh(machineId);\n\t\t\t});\n\t\t})();\n\t</script>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -126,7 +126,7 @@ func AdminMachineDebugContent(data MachineDebugData) templ.Component {
 				var templ_7745c5c3_Var4 string
 				templ_7745c5c3_Var4, templ_7745c5c3_Err = templ.JoinStringErrs(mg.MachineID)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/machine_debug.templ`, Line: 93, Col: 67}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/machine_debug.templ`, Line: 97, Col: 67}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var4))
 				if templ_7745c5c3_Err != nil {
@@ -144,7 +144,7 @@ func AdminMachineDebugContent(data MachineDebugData) templ.Component {
 					var templ_7745c5c3_Var5 string
 					templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(m.Metric)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/machine_debug.templ`, Line: 97, Col: 67}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/machine_debug.templ`, Line: 101, Col: 67}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 					if templ_7745c5c3_Err != nil {
@@ -157,7 +157,7 @@ func AdminMachineDebugContent(data MachineDebugData) templ.Component {
 					var templ_7745c5c3_Var6 string
 					templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(m.Value)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/machine_debug.templ`, Line: 98, Col: 73}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/machine_debug.templ`, Line: 102, Col: 73}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var6))
 					if templ_7745c5c3_Err != nil {
@@ -186,7 +186,7 @@ func AdminMachineDebugContent(data MachineDebugData) templ.Component {
 			var templ_7745c5c3_Var7 string
 			templ_7745c5c3_Var7, templ_7745c5c3_Err = templ.JoinStringErrs(formatDateTimeStr(data.LatestReading))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/machine_debug.templ`, Line: 107, Col: 103}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/machine_debug.templ`, Line: 111, Col: 103}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var7))
 			if templ_7745c5c3_Err != nil {

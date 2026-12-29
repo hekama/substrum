@@ -158,16 +158,7 @@ func (s *Service) HandleGoogleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.SetCookie(w, &http.Cookie{
-		Name:     StateCookieName,
-		Value:    state,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   s.cfg.SecureCookies(),
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(StateCookieTTL.Seconds()),
-		Expires:  time.Now().UTC().Add(StateCookieTTL),
-	})
+	http.SetCookie(w, s.newCookie(StateCookieName, state, time.Now().UTC().Add(StateCookieTTL), int(StateCookieTTL.Seconds())))
 
 	url := s.oauthCfg.AuthCodeURL(state, oauth2.SetAuthURLParam("prompt", "select_account"))
 	http.Redirect(w, r, url, http.StatusFound)
@@ -227,16 +218,7 @@ func (s *Service) HandleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookieName,
-		Value:    token,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   s.cfg.SecureCookies(),
-		SameSite: http.SameSiteLaxMode,
-		Expires:  expiresAt,
-		MaxAge:   int(s.cfg.SessionTTL.Seconds()),
-	})
+	http.SetCookie(w, s.newCookie(SessionCookieName, token, expiresAt, int(s.cfg.SessionTTL.Seconds())))
 
 	http.Redirect(w, r, user.DefaultHomePath(), http.StatusSeeOther)
 }
@@ -262,6 +244,17 @@ func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Service) RequireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isPublicPath(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// Public read-only routes (e.g. GET /veckoprogram) are accessible to all users and screens,
+		// while still attaching the authenticated user to context when a valid session exists.
+		if isOptionalAuthPublicRead(r) {
+			if user, ok := s.resolveRequestUser(r); ok && user != nil {
+				next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), user)))
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -339,14 +332,18 @@ func (s *Service) resolveRequestUser(r *http.Request) (*User, bool) {
 }
 
 func (s *Service) defaultExchangeAndInfo(ctx context.Context, code string) (GoogleUserInfo, error) {
-	token, err := s.oauthCfg.Exchange(ctx, code)
+	oauthCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	oauthCtx = context.WithValue(oauthCtx, oauth2.HTTPClient, &http.Client{Timeout: 10 * time.Second})
+
+	token, err := s.oauthCfg.Exchange(oauthCtx, code)
 	if err != nil {
 		return GoogleUserInfo{}, fmt.Errorf("oauth2 code exchange: %w", err)
 	}
-	client := s.oauthCfg.Client(ctx, token)
+	client := s.oauthCfg.Client(oauthCtx, token)
 	client.Timeout = 10 * time.Second
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, googleUserInfoURL, nil)
+	req, err := http.NewRequestWithContext(oauthCtx, http.MethodGet, googleUserInfoURL, nil)
 	if err != nil {
 		return GoogleUserInfo{}, fmt.Errorf("build userinfo request: %w", err)
 	}
@@ -366,17 +363,21 @@ func (s *Service) defaultExchangeAndInfo(ctx context.Context, code string) (Goog
 	return info, nil
 }
 
-func (s *Service) clearCookie(w http.ResponseWriter, name string) {
-	http.SetCookie(w, &http.Cookie{
+func (s *Service) newCookie(name, value string, expires time.Time, maxAge int) *http.Cookie {
+	return &http.Cookie{
 		Name:     name,
-		Value:    "",
+		Value:    value,
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   s.cfg.SecureCookies(),
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   -1,
-		Expires:  time.Unix(0, 0).UTC(),
-	})
+		MaxAge:   maxAge,
+		Expires:  expires,
+	}
+}
+
+func (s *Service) clearCookie(w http.ResponseWriter, name string) {
+	http.SetCookie(w, s.newCookie(name, "", time.Unix(0, 0).UTC(), -1))
 }
 
 func isPublicPath(path string) bool {
@@ -385,6 +386,10 @@ func isPublicPath(path string) bool {
 		return true
 	}
 	return strings.HasPrefix(path, "/static/")
+}
+
+func isOptionalAuthPublicRead(r *http.Request) bool {
+	return r.Method == http.MethodGet && (r.URL.Path == "/veckoprogram" || r.URL.Path == "/documents/veckoprogram")
 }
 
 func isWarehouseAllowedPath(path string) bool {

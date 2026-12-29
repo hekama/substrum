@@ -27,6 +27,7 @@ export class SubSignaturePad extends LitElement {
   private activePointerId: number | null = null;
   private svgWidth = 340;
   private svgHeight = 160;
+  private cachedRect: DOMRect | null = null;
   private lastPoint: StrokePoint | null = null;
   private lastMidPoint: { x: number; y: number } | null = null;
   private lastWidth = 3.2;
@@ -195,7 +196,7 @@ export class SubSignaturePad extends LitElement {
   }
 
   private getCoordinates(e: PointerEvent): { x: number; y: number } {
-    const rect = this.svgEl.getBoundingClientRect();
+    const rect = this.cachedRect ?? this.svgEl.getBoundingClientRect();
     const scaleX = rect.width > 0 ? this.svgWidth / rect.width : 1;
     const scaleY = rect.height > 0 ? this.svgHeight / rect.height : 1;
     return {
@@ -218,6 +219,7 @@ export class SubSignaturePad extends LitElement {
       this.syncSvgSize();
     }
 
+    this.cachedRect = this.svgEl.getBoundingClientRect();
     this.isDrawing = true;
     this.activePointerId = e.pointerId;
     try {
@@ -285,41 +287,19 @@ export class SubSignaturePad extends LitElement {
       y: (this.lastPoint.y + currentPoint.y) / 2,
     };
 
-    // 3. Dela kurvan i 4 sub-steg och rita varje bit med glidande stroke-width
-    const steps = 4;
-    let prevX = this.lastMidPoint.x;
-    let prevY = this.lastMidPoint.y;
-
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-
-      // Kvadratisk Bézier-formel för punkt på kurvan vid position t
-      const subX =
-        Math.pow(1 - t, 2) * this.lastMidPoint.x +
-        2 * (1 - t) * t * this.lastPoint.x +
-        Math.pow(t, 2) * midPoint.x;
-
-      const subY =
-        Math.pow(1 - t, 2) * this.lastMidPoint.y +
-        2 * (1 - t) * t * this.lastPoint.y +
-        Math.pow(t, 2) * midPoint.y;
-
-      const stepWidth = this.lastWidth + (newWidth - this.lastWidth) * t;
-
-      const seg = document.createElementNS(SVG_NS, "line");
-      seg.setAttribute("x1", prevX.toFixed(1));
-      seg.setAttribute("y1", prevY.toFixed(1));
-      seg.setAttribute("x2", subX.toFixed(1));
-      seg.setAttribute("y2", subY.toFixed(1));
-      seg.setAttribute("stroke", "#0f172a");
-      seg.setAttribute("stroke-linecap", "round");
-      seg.setAttribute("stroke-width", stepWidth.toFixed(2));
-
-      this.pathsGroup.appendChild(seg);
-
-      prevX = subX;
-      prevY = subY;
-    }
+    // 3. Rita ett mjukt kvadratiskt Bézier-segment som ett enda <path>-element (4× mindre DOM & SVG-storlek)
+    const avgWidth = (this.lastWidth + newWidth) / 2;
+    const seg = document.createElementNS(SVG_NS, "path");
+    seg.setAttribute("fill", "none");
+    seg.setAttribute("stroke", "#0f172a");
+    seg.setAttribute("stroke-linecap", "round");
+    seg.setAttribute("stroke-linejoin", "round");
+    seg.setAttribute("stroke-width", avgWidth.toFixed(2));
+    seg.setAttribute(
+      "d",
+      `M ${this.lastMidPoint.x.toFixed(1)} ${this.lastMidPoint.y.toFixed(1)} Q ${this.lastPoint.x.toFixed(1)} ${this.lastPoint.y.toFixed(1)} ${midPoint.x.toFixed(1)} ${midPoint.y.toFixed(1)}`
+    );
+    this.pathsGroup.appendChild(seg);
 
     this.lastPoint = currentPoint;
     this.lastMidPoint = midPoint;
@@ -335,6 +315,7 @@ export class SubSignaturePad extends LitElement {
     if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
     this.isDrawing = false;
     this.activePointerId = null;
+    this.cachedRect = null;
 
     try {
       this.svgEl.releasePointerCapture(e.pointerId);

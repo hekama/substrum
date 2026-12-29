@@ -10,7 +10,7 @@ import (
 
 templ PlanningPage(data PlanningPageData) {
 	@Layout("Produktionsplanering", "planning") {
-		<div class="space-y-5" hx-ext="sse" sse-connect="/planning/events">
+		<div class="space-y-4" hx-ext="sse" sse-connect="/planning/events">
 			<!-- Header: Line Selector + Week Switcher -->
 			<div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3.5 shadow-sm space-y-3">
 				<div class="flex flex-wrap items-center justify-between gap-3">
@@ -19,10 +19,7 @@ templ PlanningPage(data PlanningPageData) {
 						<p class="text-xs text-slate-500 dark:text-slate-400">Enkelkolumnskörkö per linje · Styr turordningen direkt i Batchlogg</p>
 					</div>
 					<div class="flex flex-wrap items-center gap-2">
-						<span class="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 rounded-full px-2.5 py-0.5">
-							<span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
-							Realtidssynk
-						</span>
+						@RealtimeBadge()
 						<a
 							href={ templ.SafeURL(fmt.Sprintf("/batches?line=%s", data.SelectedLine)) }
 							class="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
@@ -54,33 +51,20 @@ templ PlanningPage(data PlanningPageData) {
 					</div>
 
 					<div class="flex flex-wrap items-center gap-2">
-						<a
-							href={ templ.SafeURL(fmt.Sprintf("/planning?line=%s&week=%s%s", data.SelectedLine, data.PrevWeekKey, completedQuerySuffix(data.ShowCompleted))) }
-							class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
-						>
-							←
-						</a>
-						<form method="GET" action="/planning" class="inline-flex">
-							<input type="hidden" name="line" value={ data.SelectedLine }/>
-							if data.ShowCompleted {
-								<input type="hidden" name="completed" value="1"/>
-							}
-							<select
-								name="week"
-								onchange="this.form.submit()"
-								class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100"
-							>
-								for _, opt := range data.WeekOptions {
-									<option value={ opt.Key } selected?={ opt.Key == data.WeekKey }>{ opt.Label }</option>
-								}
-							</select>
-						</form>
-						<a
-							href={ templ.SafeURL(fmt.Sprintf("/planning?line=%s&week=%s%s", data.SelectedLine, data.NextWeekKey, completedQuerySuffix(data.ShowCompleted))) }
-							class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
-						>
-							→
-						</a>
+						@WeekSwitcher(
+							"/planning",
+							fmt.Sprintf("/planning?line=%s&week=%s%s", data.SelectedLine, data.PrevWeekKey, completedQuerySuffix(data.ShowCompleted)),
+							fmt.Sprintf("/planning?line=%s&week=%s%s", data.SelectedLine, data.NextWeekKey, completedQuerySuffix(data.ShowCompleted)),
+							"←",
+							"→",
+							data.WeekKey,
+							data.WeekOptions,
+							"line",
+							data.SelectedLine,
+							"completed",
+							completedFlagValue(data.ShowCompleted),
+							"",
+						)
 						<a
 							href={ templ.SafeURL(fmt.Sprintf("/planning?line=%s&week=%s%s", data.SelectedLine, data.WeekKey, toggleCompletedQuerySuffix(data.ShowCompleted))) }
 							class={ completedToggleClass(data.ShowCompleted) }
@@ -175,16 +159,8 @@ templ PlanningPage(data PlanningPageData) {
 
 templ PlanningQueueColumn(data PlanningPageData) {
 	<div class="space-y-4">
-		if data.FlashMessage != "" {
-			<div class="rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 px-4 py-2.5 text-sm font-medium text-emerald-800 dark:text-emerald-300">
-				{ data.FlashMessage }
-			</div>
-		}
-		if data.ErrorMessage != "" {
-			<div class="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 px-4 py-2.5 text-sm font-medium text-red-800 dark:text-red-300">
-				{ data.ErrorMessage }
-			</div>
-		}
+		@AlertBanner("success", data.FlashMessage)
+		@AlertBanner("error", data.ErrorMessage)
 
 		<!-- Queue Summary Bar -->
 		<div class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-600 dark:text-slate-400">
@@ -449,7 +425,7 @@ templ PlanningQueueColumn(data PlanningPageData) {
 templ PlanningAddOrderModal(m PlanningAddModalData) {
 	<div
 		class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4"
-		onclick="if(event.target === this) this.remove()"
+		onclick="if(event.target === this) document.getElementById('modal-root').innerHTML = ''"
 	>
 		<div
 			class="w-full max-w-xl rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden max-h-[92vh] flex flex-col"
@@ -590,48 +566,43 @@ templ PlanningAddOrderModal(m PlanningAddModalData) {
 
 // HTMX Modal: Edit Order Quantity & Comment
 templ PlanningEditOrderModal(m PlanningEditModalData) {
-	<div
-		class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4"
-		onclick="if(event.target === this) this.remove()"
-	>
-		<div class="w-full max-w-md rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
-			<div class="flex items-start justify-between gap-3 px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70">
-				<div>
-					<h3 class="text-sm font-bold text-slate-900 dark:text-slate-100">Redigera order</h3>
-					<p class="text-xs text-slate-600 dark:text-slate-400 font-mono">{ m.Order.BancoArt } · { m.Order.Name }</p>
-				</div>
-				<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-bold text-xl px-2">×</button>
+	@ModalShell("Redigera order", fmt.Sprintf("%s · %s", m.Order.BancoArt, m.Order.Name), "max-w-md") {
+		<form
+			hx-post={ fmt.Sprintf("/planning/orders/%d/update", m.Order.ID) }
+			hx-target="#planning-queue-region"
+			hx-swap="innerHTML"
+			hx-on::after-request="if(event.detail.successful) document.getElementById('modal-root').innerHTML = ''"
+			class="p-5 space-y-4 text-sm overflow-y-auto"
+		>
+			<input type="hidden" name="week" value={ m.WeekKey }/>
+			<div>
+				<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Planerat antal (st) *</label>
+				<input
+					type="number"
+					name="amount"
+					min="1"
+					required
+					value={ strconv.Itoa(m.Order.Amount) }
+					class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"
+				/>
 			</div>
-			<form
-				hx-post={ fmt.Sprintf("/planning/orders/%d/update", m.Order.ID) }
-				hx-target="#planning-queue-region"
-				hx-swap="innerHTML"
-				hx-on::after-request="if(event.detail.successful) document.getElementById('modal-root').innerHTML = ''"
-				class="p-5 space-y-4 text-sm"
-			>
-				<input type="hidden" name="week" value={ m.WeekKey }/>
-				<div>
-					<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Planerat antal (st) *</label>
-					<input
-						type="number"
-						name="amount"
-						min="1"
-						required
-						value={ strconv.Itoa(m.Order.Amount) }
-						class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 font-mono text-sm"
-					/>
-				</div>
-				<div>
-					<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Kommentar</label>
-					<textarea name="comment" rows="3" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm">{ m.Order.Comment }</textarea>
-				</div>
-				<div class="flex justify-end gap-2 pt-2">
-					<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Avbryt</button>
-					<button type="submit" class="rounded-lg bg-slate-900 dark:bg-slate-100 px-5 py-2 text-xs font-bold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white">Spara</button>
-				</div>
-			</form>
-		</div>
-	</div>
+			<div>
+				<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Kommentar</label>
+				<textarea name="comment" rows="3" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm">{ m.Order.Comment }</textarea>
+			</div>
+			<div class="flex justify-end gap-2 pt-2">
+				<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700">Avbryt</button>
+				<button type="submit" class="rounded-lg bg-slate-900 dark:bg-slate-100 px-5 py-2 text-xs font-bold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white">Spara</button>
+			</div>
+		</form>
+	}
+}
+
+func completedFlagValue(show bool) string {
+	if show {
+		return "1"
+	}
+	return ""
 }
 
 func planningLinePillClass(active bool) string {

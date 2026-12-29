@@ -111,7 +111,7 @@ func TestQualitySpecsOverridesAndBomSerialization(t *testing.T) {
 		},
 	}
 
-	// Verify round-trip JSON serialization for frozen recept_bom_snapshot
+	// Verify round-trip JSON serialization for frozen article_snapshot
 	raw, err := json.Marshal(snap)
 	if err != nil {
 		t.Fatalf("marshal BomSnapshot: %v", err)

@@ -9,8 +9,14 @@ import (
 )
 
 func batchContextLabel(data WorkspaceData) string {
+	if data.ScopeUnassigned {
+		return "Ej schemalagd"
+	}
 	if data.ActiveShift != nil && data.ActiveShift.ShiftType != "" {
 		return data.SelectedLine + " · " + data.ActiveShift.ShiftType
+	}
+	if data.ScopeRestricted && data.AssignedShiftType != "" {
+		return data.SelectedLine + " · " + data.AssignedShiftType
 	}
 	return data.SelectedLine
 }
@@ -38,22 +44,28 @@ templ BatchloggContextMenu(data WorkspaceData) {
 					</a>
 				}
 			</div>
-			<div class="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-1" role="tablist">
-				<a
-					href={ templ.SafeURL(fmt.Sprintf("/batches?line=%s&tab=operator", data.SelectedLine)) }
-					@click="menuOpen = false; infoOpen = false"
-					class={ viewToggleClass(data.ActiveTab != "history") }
-				>
-					Operatör (P01)
-				</a>
-				<a
-					href={ templ.SafeURL(fmt.Sprintf("/batches?line=%s&tab=history", data.SelectedLine)) }
-					@click="menuOpen = false; infoOpen = false"
-					class={ viewToggleClass(data.ActiveTab == "history") }
-				>
-					Historik &amp; Rapporter
-				</a>
-			</div>
+			if !data.ScopeRestricted {
+				<div class="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-1" role="tablist">
+					<a
+						href={ templ.SafeURL(fmt.Sprintf("/batches?line=%s&tab=operator", data.SelectedLine)) }
+						@click="menuOpen = false; infoOpen = false"
+						class={ viewToggleClass(data.ActiveTab != "history") }
+					>
+						Operatör (P01)
+					</a>
+					<a
+						href={ templ.SafeURL(fmt.Sprintf("/batches?line=%s&tab=history", data.SelectedLine)) }
+						@click="menuOpen = false; infoOpen = false"
+						class={ viewToggleClass(data.ActiveTab == "history") }
+					>
+						Historik &amp; Rapporter
+					</a>
+				</div>
+			} else if data.AssignedShiftType != "" {
+				<span class="inline-flex items-center gap-1.5 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
+					Låst till Schema: { data.SelectedLine } · { data.AssignedShiftType }
+				</span>
+			}
 		</div>
 		<!-- Active Shift Info & Actions -->
 		if data.ActiveShift != nil {
@@ -132,12 +144,28 @@ templ BatchesWorkspace(data WorkspaceData) {
 			if (loggedIn && currentUser.IsAdminUser()) || data.ActiveBatch != nil {
 				@MachineEventsBridge()
 			}
-			if data.FlashMessage != "" {
-				<div class="rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 px-4 py-3 text-sm font-medium text-emerald-800 dark:text-emerald-300">
-					{ data.FlashMessage }
+			@AlertBanner("success", data.FlashMessage)
+			if data.ScopeUnassigned {
+				<div class="max-w-xl mx-auto bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-6 text-center space-y-3">
+					<div class="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+						@IconWarning("w-5 h-5")
+					</div>
+					<h1 class="text-lg font-bold text-slate-900 dark:text-slate-100">Inget tilldelat skift idag</h1>
+					<p class="text-sm text-slate-600 dark:text-slate-400">
+						Du är inte schemalagd på någon linje eller skift i Schema för { formatDateStr(data.TodayDate) }. Kontakta skiftledare eller planerare.
+					</p>
 				</div>
-			}
-			if data.ActiveTab == "history" {
+			} else if data.ScopeBlockedOtherShift {
+				<div class="max-w-xl mx-auto bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-6 text-center space-y-3">
+					<div class="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+						@IconWarning("w-5 h-5")
+					</div>
+					<h1 class="text-lg font-bold text-slate-900 dark:text-slate-100">Annat skift pågår på { data.SelectedLine }</h1>
+					<p class="text-sm text-slate-600 dark:text-slate-400">
+						Du är schemalagd på <strong class="font-mono text-slate-900 dark:text-slate-100">{ data.SelectedLine } · { data.AssignedShiftType }</strong>. Vänta tills pågående skift på linjen har avslutats.
+					</p>
+				</div>
+			} else if data.ActiveTab == "history" && !data.ScopeRestricted {
 				<div class="flex items-center justify-between gap-2">
 					<a
 						href={ templ.SafeURL(fmt.Sprintf("/batches?line=%s&tab=operator", data.SelectedLine)) }
@@ -222,45 +250,58 @@ templ ShiftStartWizard(data WorkspaceData) {
 					</div>
 				</div>
 				<div>
-					<label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-2">Välj skift</label>
-					<div class="grid grid-cols-3 gap-2.5">
-						<button
-							type="button"
-							@click="shiftType = 'FM'"
-							hx-get={ fmt.Sprintf("/batches/planned-crew?line=%s&shift=FM&date=%s", data.SelectedLine, data.TodayDate) }
-							hx-target="#wizard-crew-fields"
-							hx-swap="innerHTML"
-							:class="shiftType === 'FM' ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900' : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'"
-							class="rounded-lg border-2 py-3 text-center"
-						>
-							<div class="font-bold text-base">FM</div>
-							<div class="text-[11px] opacity-75">06:00–14:30</div>
-						</button>
-						<button
-							type="button"
-							@click="shiftType = 'DAG'"
-							hx-get={ fmt.Sprintf("/batches/planned-crew?line=%s&shift=DAG&date=%s", data.SelectedLine, data.TodayDate) }
-							hx-target="#wizard-crew-fields"
-							hx-swap="innerHTML"
-							:class="shiftType === 'DAG' ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900' : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'"
-							class="rounded-lg border-2 py-3 text-center"
-						>
-							<div class="font-bold text-base">DAG</div>
-							<div class="text-[11px] opacity-75">07:00–15:30</div>
-						</button>
-						<button
-							type="button"
-							@click="shiftType = 'EM'"
-							hx-get={ fmt.Sprintf("/batches/planned-crew?line=%s&shift=EM&date=%s", data.SelectedLine, data.TodayDate) }
-							hx-target="#wizard-crew-fields"
-							hx-swap="innerHTML"
-							:class="shiftType === 'EM' ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900' : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'"
-							class="rounded-lg border-2 py-3 text-center"
-						>
-							<div class="font-bold text-base">EM</div>
-							<div class="text-[11px] opacity-75">14:30–23:00</div>
-						</button>
-					</div>
+					<label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-2">
+						if data.ScopeRestricted {
+							Tilldelat skift (från Schema)
+						} else {
+							Välj skift
+						}
+					</label>
+					if data.ScopeRestricted {
+						<div class="rounded-lg border-2 border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900 py-3 px-4 flex items-center justify-between">
+							<div class="font-bold text-base">{ data.SelectedLine } · { data.AssignedShiftType }</div>
+							<div class="text-xs opacity-80">{ production.ShiftTimeRange(data.AssignedShiftType) }</div>
+						</div>
+					} else {
+						<div class="grid grid-cols-3 gap-2.5">
+							<button
+								type="button"
+								@click="shiftType = 'FM'"
+								hx-get={ fmt.Sprintf("/batches/planned-crew?line=%s&shift=FM&date=%s", data.SelectedLine, data.TodayDate) }
+								hx-target="#wizard-crew-fields"
+								hx-swap="innerHTML"
+								:class="shiftType === 'FM' ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900' : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'"
+								class="rounded-lg border-2 py-3 text-center"
+							>
+								<div class="font-bold text-base">FM</div>
+								<div class="text-[11px] opacity-75">06:00–14:30</div>
+							</button>
+							<button
+								type="button"
+								@click="shiftType = 'DAG'"
+								hx-get={ fmt.Sprintf("/batches/planned-crew?line=%s&shift=DAG&date=%s", data.SelectedLine, data.TodayDate) }
+								hx-target="#wizard-crew-fields"
+								hx-swap="innerHTML"
+								:class="shiftType === 'DAG' ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900' : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'"
+								class="rounded-lg border-2 py-3 text-center"
+							>
+								<div class="font-bold text-base">DAG</div>
+								<div class="text-[11px] opacity-75">07:00–15:30</div>
+							</button>
+							<button
+								type="button"
+								@click="shiftType = 'EM'"
+								hx-get={ fmt.Sprintf("/batches/planned-crew?line=%s&shift=EM&date=%s", data.SelectedLine, data.TodayDate) }
+								hx-target="#wizard-crew-fields"
+								hx-swap="innerHTML"
+								:class="shiftType === 'EM' ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900' : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'"
+								class="rounded-lg border-2 py-3 text-center"
+							>
+								<div class="font-bold text-base">EM</div>
+								<div class="text-[11px] opacity-75">14:30–23:00</div>
+							</button>
+						</div>
+					}
 					if len(data.TodayPlannedShifts) > 0 {
 						<div class="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
 							<span class="text-slate-500 dark:text-slate-400 font-medium">Schemalagt idag ({ data.SelectedLine }):</span>
@@ -274,7 +315,7 @@ templ ShiftStartWizard(data WorkspaceData) {
 					}
 				</div>
 				<div id="wizard-crew-fields">
-					@ShiftCrewInputs(data.PlannedCrew, data.PlannedTeamName, data.PlannedHasSchedule)
+					@ShiftCrewInputs(data.PlannedCrew, data.PlannedAbsences, data.PlannedTeamName, data.PlannedHasSchedule)
 				</div>
 				<div class="flex justify-end">
 					<button
@@ -719,6 +760,7 @@ templ ActiveShiftWorkspace(data WorkspaceData) {
 								placeholder="t.ex. Silver 261007L21"
 								extract-type="lid_batch"
 								save-image
+								:compare-expected="startModalOrder?.lidType || ''"
 							></ui-gemini-input>
 						</div>
 					</div>
@@ -929,87 +971,11 @@ templ ActiveBatchCard(b BatchDetail) {
 					<span class="text-slate-300 dark:text-slate-600">|</span>
 					<span>Pastör <strong class="font-mono text-slate-800 dark:text-slate-200">{ valOrDash(b.PasteurSpec.Label) }</strong></span>
 				</div>
-				<!-- Inline Display Start Counter Viewer / Editor (operator-facing, zero-based / handover carry-over) -->
-				<div x-data="{ editOdo: false }" class="text-xs text-slate-600 dark:text-slate-400 pt-0.5">
-					<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-						<span>
-							Starträkneverk:
-							<strong class="font-mono text-slate-800 dark:text-slate-200 ml-0.5">{ formatIntSV(int(b.DisplayStartCount)) }</strong>
-						</span>
-						<button
-							type="button"
-							@click="editOdo = !editOdo"
-							class="text-[11px] font-semibold text-sky-700 dark:text-sky-400 hover:underline"
-							x-text="editOdo ? 'Avbryt' : 'Ändra'"
-						></button>
-					</div>
-					<form x-show="editOdo" x-cloak method="POST" action={ templ.SafeURL(fmt.Sprintf("/batches/%d/update", b.ID)) } class="mt-1.5 flex items-center gap-1.5">
-						<input type="hidden" name="redirect" value={ fmt.Sprintf("/batches?line=%s", b.Line) }/>
-						<input
-							name="display_start_count"
-							type="number"
-							min="0"
-							inputmode="numeric"
-							value={ strconv.FormatInt(b.DisplayStartCount, 10) }
-							placeholder="0"
-							class="w-32 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1 font-mono text-xs"
-						/>
-						<button type="submit" class="rounded bg-slate-900 dark:bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
-							Spara
-						</button>
-					</form>
-				</div>
-				<!-- Inline Lid Batch Code Viewer / Gemini Photo Scanner -->
-				<div x-data="{ editLid: false }" class="text-xs text-slate-600 dark:text-slate-400 pt-0.5">
-					<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-						<span>
-							Batchnr lock:
-							if b.LidBatchNo != "" {
-								<strong class="font-mono text-slate-800 dark:text-slate-200 ml-0.5">{ b.LidBatchNo }</strong>
-							} else {
-								<span class="italic ml-0.5">Ej angivet</span>
-							}
-						</span>
-						<button
-							type="button"
-							@click="editLid = !editLid"
-							class="text-[11px] font-semibold text-sky-700 dark:text-sky-400 hover:underline"
-							x-text="editLid ? 'Avbryt' : 'Ändra / Fota'"
-						></button>
-					</div>
-					<form x-show="editLid" x-cloak method="POST" action={ templ.SafeURL(fmt.Sprintf("/batches/%d/update", b.ID)) } class="mt-1.5 flex items-start gap-1.5 max-w-sm">
-						<input type="hidden" name="redirect" value={ fmt.Sprintf("/batches?line=%s", b.Line) }/>
-						<div class="flex-1 min-w-0">
-							<ui-gemini-input
-								name="lid_batch_no"
-								value={ b.LidBatchNo }
-								placeholder="t.ex. Silver 261007L21"
-								extract-type="lid_batch"
-								save-image
-								batch-id={ strconv.FormatInt(b.ID, 10) }
-							></ui-gemini-input>
-						</div>
-						<button type="submit" class="shrink-0 rounded-lg bg-slate-900 dark:bg-slate-100 px-3 py-2 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
-							Spara
-						</button>
-					</form>
-				</div>
+				<!-- Inline Display Start Counter & Lid Batch Code Viewer / Editor -->
+				@BatchInlineMetaEditors(b, fmt.Sprintf("/batches?line=%s", b.Line), false)
 			</div>
 			<div class="flex items-center gap-1.5 shrink-0">
-				<button
-					type="button"
-					hx-get={ fmt.Sprintf("/batches/%d/bom", b.ID) }
-					hx-target="#modal-root"
-					hx-swap="innerHTML"
-					class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-700"
-					title="Visa fryst BOM & Recept (markerar Produktblad OK)"
-					aria-label="Visa fryst BOM och Recept"
-				>
-					<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-						<circle cx="12" cy="12" r="10"></circle>
-						<path d="M12 16v-4M12 8h.01"></path>
-					</svg>
-				</button>
+				@BomInfoButton(fmt.Sprintf("/batches/%d/bom", b.ID), "h-9 w-9", "Visa fryst BOM & Recept")
 				<a
 					href={ templ.SafeURL(fmt.Sprintf("/batches/%d?view=a4", b.ID)) }
 					class="inline-flex h-9 items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
@@ -1230,6 +1196,7 @@ templ FinishBatchModal(b BatchDetail) {
 								extract-type="lid_batch"
 								save-image
 								batch-id={ strconv.FormatInt(b.ID, 10) }
+								{ compareExpectedAttrs(frozenBomLidName(b.BomSnapshot))... }
 							></ui-gemini-input>
 						</div>
 						<div>
@@ -1370,7 +1337,7 @@ templ BatchesHistoryTab(data WorkspaceData) {
 templ BomModalFragment(m BomModalData) {
 	<div
 		class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4"
-		onclick="if(event.target === this) this.remove()"
+		onclick="if(event.target === this) document.getElementById('modal-root').innerHTML = ''"
 	>
 		<div class="w-full max-w-2xl rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden max-h-[90vh] overflow-y-auto">
 			<div class="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70">
@@ -1531,9 +1498,22 @@ templ BomModalFragment(m BomModalData) {
 					} else {
 						<span></span>
 					}
-					<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="rounded-lg bg-slate-900 dark:bg-slate-100 px-4 py-2 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
-						Stäng
-					</button>
+					<div class="flex items-center gap-2">
+						if m.BatchID > 0 && !m.MarkedProductSheet {
+							<button
+								type="button"
+								hx-post={ fmt.Sprintf("/batches/%d/bom/acknowledge", m.BatchID) }
+								hx-target="#modal-root"
+								hx-swap="innerHTML"
+								class="rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+							>
+								Kvittera Produktblad (OK)
+							</button>
+						}
+						<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="rounded-lg bg-slate-900 dark:bg-slate-100 px-4 py-2 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
+							Stäng
+						</button>
+					</div>
 				</div>
 			</div>
 		</div>
@@ -1552,13 +1532,6 @@ func activeBatchArt(b *BatchDetail) string {
 		return ""
 	}
 	return b.BancoArt
-}
-
-func intOrDash(n int) string {
-	if n <= 0 {
-		return "–"
-	}
-	return strconv.Itoa(n)
 }
 
 func selectedLineLabel(lines []LineBadge, selected string) string {
@@ -1886,7 +1859,7 @@ templ BatchSequencePanel(data WorkspaceData) {
 									if idx == 0 && data.ActiveBatch == nil {
 										<button
 											type="button"
-											@click={ fmt.Sprintf("startModalOrder = { id: %d, bancoArt: %q, name: %q, amount: %d, suggestedCode: %q, suggestedBB: %q, startCount: %d, gtin: %q }", o.ID, o.BancoArt, o.Name, o.Amount, o.SuggestedCode, o.SuggestedBB, o.StartCount, o.GTIN) }
+											@click={ fmt.Sprintf("startModalOrder = { id: %d, bancoArt: %q, name: %q, amount: %d, suggestedCode: %q, suggestedBB: %q, startCount: %d, gtin: %q, lidType: %q }", o.ID, o.BancoArt, o.Name, o.Amount, o.SuggestedCode, o.SuggestedBB, o.StartCount, o.GTIN, o.LidType) }
 											title="Starta nästa batch"
 											aria-label="Starta batch"
 											class="inline-flex h-10 items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-800"

@@ -18,6 +18,7 @@ import (
 
 	"substrum/internal/auth"
 	"substrum/internal/gemini"
+	"substrum/internal/production"
 	"substrum/views"
 )
 
@@ -58,7 +59,7 @@ func TestExtractEndpointValidation(t *testing.T) {
 	mux := http.NewServeMux()
 	registerExtractRoutes(mux, nil, extractConfig{
 		UploadDir: t.TempDir(),
-		Extractor: func(_ context.Context, extractType, _ string, _ []byte) (gemini.ExtractFieldResult, error) {
+		Extractor: func(_ context.Context, extractType, _ string, _ []byte, _ string) (gemini.ExtractFieldResult, error) {
 			if _, ok := gemini.LookupExtractPrompt(extractType); !ok {
 				return gemini.ExtractFieldResult{}, gemini.ErrUnknownExtractType
 			}
@@ -103,6 +104,55 @@ func TestExtractEndpointValidation(t *testing.T) {
 	})
 }
 
+func TestExtractEndpointForwardsCompareExpected(t *testing.T) {
+	var gotExpected string
+	val := "261007L21"
+	prodName := "CDL 202 Silver Ends"
+
+	mux := http.NewServeMux()
+	registerExtractRoutes(mux, nil, extractConfig{
+		UploadDir: t.TempDir(),
+		Extractor: func(_ context.Context, extractType, _ string, _ []byte, compareExpected string) (gemini.ExtractFieldResult, error) {
+			if extractType != "lid_batch" {
+				return gemini.ExtractFieldResult{}, gemini.ErrUnknownExtractType
+			}
+			gotExpected = compareExpected
+			return gemini.ExtractFieldResult{
+				Value:       &val,
+				Confidence:  "high",
+				Notes:       "",
+				ProductName: &prodName,
+				MatchStatus: "mismatch",
+				MatchNote:   "Avvikelse: Etiketten anger 'Silver', men BOM kräver 'Svart'.",
+			}, nil
+		},
+	})
+
+	req := newExtractMultipartRequest(t, map[string]string{
+		"extract_type":     "lid_batch",
+		"compare_expected": "CDL 202 Black Ends/Black Tab",
+	}, "photo", "flag.png", tinyPNG)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if gotExpected != "CDL 202 Black Ends/Black Tab" {
+		t.Fatalf("forwarded compare_expected = %q, want %q", gotExpected, "CDL 202 Black Ends/Black Tab")
+	}
+
+	var apiResp extractAPIResponse
+	if err := json.NewDecoder(rec.Body).Decode(&apiResp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if apiResp.Value == nil || *apiResp.Value != "261007L21" ||
+		apiResp.ProductName == nil || *apiResp.ProductName != "CDL 202 Silver Ends" ||
+		apiResp.MatchStatus != "mismatch" ||
+		apiResp.MatchNote != "Avvikelse: Etiketten anger 'Silver', men BOM kräver 'Svart'." {
+		t.Fatalf("unexpected response: %+v", apiResp)
+	}
+}
+
 func TestLidBatchUsesUiGeminiInput(t *testing.T) {
 	ws := views.WorkspaceData{
 		SelectedLine: "B02",
@@ -111,6 +161,7 @@ func TestLidBatchUsesUiGeminiInput(t *testing.T) {
 		ActiveBatch: &views.BatchDetail{
 			ID: 1060, Line: "B02", BatchNumber: "2788326122026", BancoArt: "27883",
 			ArticleName: "Test Dryck", Status: "active", LidBatchNo: "Silver 261007L21",
+			BomSnapshot: production.BomSnapshot{LidType: "CDL 202 Black Ends/Black Tab"},
 		},
 	}
 	var buf bytes.Buffer
@@ -125,6 +176,7 @@ func TestLidBatchUsesUiGeminiInput(t *testing.T) {
 		`save-image`,
 		`batch-id="1060"`,
 		`value="Silver 261007L21"`,
+		`compare-expected="CDL 202 Black Ends/Black Tab"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("BatchesWorkspace HTML missing %q", want)
@@ -179,7 +231,7 @@ func TestExtractArchiveAndServeImageDBIntegration(t *testing.T) {
 	registerExtractRoutes(mux, pool, extractConfig{
 		UploadDir: uploadDir,
 		Now:       func() time.Time { return fixedNow },
-		Extractor: func(_ context.Context, extractType, _ string, _ []byte) (gemini.ExtractFieldResult, error) {
+		Extractor: func(_ context.Context, extractType, _ string, _ []byte, _ string) (gemini.ExtractFieldResult, error) {
 			if extractType != "lid_batch" {
 				return gemini.ExtractFieldResult{}, gemini.ErrUnknownExtractType
 			}
@@ -191,7 +243,7 @@ func TestExtractArchiveAndServeImageDBIntegration(t *testing.T) {
 		},
 	})
 
-	opCtx := auth.WithUser(ctx, &auth.User{ID: 7, Name: "Henrik Ingo", Role: "op1"})
+	opCtx := auth.WithUser(ctx, &auth.User{ID: 7, Name: "Henrik Ingo", Role: "admin", IsAdmin: true})
 
 	// 1. POST /api/extract with save_image=true archives file + DB row
 	req := newExtractMultipartRequest(t, map[string]string{

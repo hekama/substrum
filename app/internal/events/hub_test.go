@@ -63,8 +63,15 @@ func TestHubShiftDispatch(t *testing.T) {
 
 	select {
 	case <-shiftCh:
+		t.Fatal("batch_updated must not duplicate shift_updated delivery to shift subscribers")
+	default:
+	}
+
+	hub.Dispatch(ChannelShiftUpdated, `{"table":"batches","op":"UPDATE","batch_id":88,"shift_id":17}`)
+	select {
+	case <-shiftCh:
 	case <-time.After(200 * time.Millisecond):
-		t.Fatal("expected shift subscriber 17 to receive event from JSON batch payload")
+		t.Fatal("expected shift subscriber 17 to receive JSON shift_updated event")
 	}
 
 	hub.Dispatch(ChannelShiftUpdated, "17")

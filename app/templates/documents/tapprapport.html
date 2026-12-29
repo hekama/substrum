@@ -247,7 +247,7 @@
       <td class="text-center mono nowrap">{{ .BatchNumber }}</td>
       <td class="text-center mono nowrap">{{ valOrDash .StartTime }}</td>
       <td class="cell-input" style="width: 62px;">
-        <input type="number" name="start_count" value="{{ .StartCount }}" hx-post="/batches/{{ .ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control cell-control--center cell-control--mono">
+        <input type="number" name="display_start_count" value="{{ .StartCount }}" hx-post="/batches/{{ .ID }}/update" hx-trigger="blur changed" hx-swap="none" class="cell-control cell-control--center cell-control--mono">
       </td>
       <td class="text-center mono nowrap">{{ valOrDash .StopTime }}</td>
       <td class="cell-input" style="width: 72px;">

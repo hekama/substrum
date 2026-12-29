@@ -1,0 +1,353 @@
+<!-- LOCKED LAYOUT: Do not refactor, restyle, or convert to Tailwind -->
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Preliminärt Veckoprogram vecka {{ .Week }} — {{ .LineShortLabel }}</title>
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 10mm;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      color-scheme: light;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 11px;
+      line-height: 1.3;
+      color: #000000;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    @media screen {
+      body {
+        background-color: #e2e8f0;
+        padding: 16px;
+      }
+    }
+
+    .a4-sheet {
+      margin: 0 auto;
+      background-color: #ffffff;
+      color: #000000;
+      border: 1px solid #cbd5e1;
+      box-shadow: 0 2px 12px rgba(15, 23, 42, 0.14);
+    }
+
+    .a4-sheet--veckoprogram {
+      width: 210mm;
+      min-height: 297mm;
+      padding: 9mm 10mm 9mm 10mm;
+    }
+
+    .vp-doc-header {
+      text-align: center;
+      margin: 0 0 3.5mm 0;
+    }
+
+    .vp-doc-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.1px;
+      color: #000000;
+      line-height: 1.2;
+    }
+
+    .vp-doc-meta {
+      margin-top: 1mm;
+      font-size: 9.5px;
+      color: #4b5563;
+    }
+
+    table.vp-sheet-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      border: 1.25px solid #000000;
+      background-color: #ffffff;
+    }
+
+    table.vp-sheet-table col.col-day {
+      width: 11%;
+    }
+
+    table.vp-sheet-table col.col-shift {
+      width: 44.5%;
+    }
+
+    table.vp-sheet-table thead th {
+      border: 1px solid #000000;
+      padding: 4px 6px;
+      text-align: center;
+      vertical-align: middle;
+      font-size: 11.5px;
+      font-weight: 700;
+      line-height: 1.3;
+      background-color: #ffffff;
+      color: #000000;
+      height: 11.5mm;
+    }
+
+    table.vp-sheet-table td.vp-day-cell {
+      border-top: 1.25px solid #000000;
+      border-bottom: 1.25px solid #000000;
+      border-left: 1.25px solid #000000;
+      border-right: 1px solid #000000;
+      text-align: center;
+      vertical-align: middle;
+      padding: 2px 3px;
+      background-color: #ffffff;
+    }
+
+    .vp-day-name {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #000000;
+      line-height: 1.25;
+    }
+
+    .vp-day-date {
+      margin-top: 2px;
+      font-size: 8.5px;
+      color: #4b5563;
+      line-height: 1.1;
+    }
+
+    table.vp-sheet-table td.vp-line-cell {
+      border-left: 1px solid #000000;
+      border-right: 1px solid #000000;
+      border-top: 0;
+      border-bottom: 1px dotted #9ca3af;
+      height: 6.2mm;
+      padding: 1px 4px;
+      text-align: center;
+      vertical-align: middle;
+      font-size: 10px;
+      line-height: 1.2;
+      color: #000000;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    table.vp-sheet-table tr.vp-day-first td.vp-line-cell {
+      border-top: 1.25px solid #000000;
+    }
+
+    table.vp-sheet-table tr.vp-day-last td.vp-line-cell {
+      border-bottom: 1.25px solid #000000;
+    }
+
+    .vp-subhead {
+      font-weight: 700;
+      font-size: 11.5px;
+      color: #000000;
+    }
+
+    .vp-entry {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      max-width: 100%;
+    }
+
+    .vp-entry-code {
+      flex-shrink: 0;
+    }
+
+    .vp-entry-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .vp-entry-qty {
+      flex-shrink: 0;
+      font-weight: 600;
+    }
+
+    .vp-entry-forts {
+      flex-shrink: 0;
+      font-style: normal;
+    }
+
+    .vp-status-ok {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 13px;
+      height: 13px;
+      border-radius: 999px;
+      background-color: #dcfce7;
+      color: #15803d;
+      flex-shrink: 0;
+    }
+
+    .vp-status-ok svg {
+      width: 9px;
+      height: 9px;
+      display: block;
+    }
+
+    .vp-status-active {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 0 4px;
+      border-radius: 999px;
+      border: 1px solid #d97706;
+      background-color: #fef3c7;
+      color: #92400e;
+      font-size: 8.5px;
+      font-weight: 700;
+      line-height: 1.3;
+      flex-shrink: 0;
+    }
+
+    .vp-overflow-box {
+      margin-top: 4mm;
+      border: 1px solid #000000;
+      padding: 3px 8px;
+      font-size: 10px;
+      background-color: #fffbeb;
+    }
+
+    .vp-overflow-title {
+      font-weight: 700;
+      margin-bottom: 2px;
+    }
+
+    @media print {
+      body {
+        background: #ffffff !important;
+        padding: 0 !important;
+      }
+
+      .a4-sheet--veckoprogram {
+        width: auto;
+        min-height: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        box-shadow: none;
+      }
+
+      .vp-overflow-box {
+        background-color: #ffffff;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="a4-sheet a4-sheet--veckoprogram">
+    <div class="vp-doc-header">
+      <h1 class="vp-doc-title">Preliminärt Veckoprogram vecka: {{ .Week }}</h1>
+      <div class="vp-doc-meta">{{ .DateSpan }} · {{ .LineLabel }} ({{ .LineSpeedLabel }} enh/min)</div>
+    </div>
+
+    <table class="vp-sheet-table">
+      <colgroup>
+        <col class="col-day">
+        <col class="col-shift">
+        <col class="col-shift">
+      </colgroup>
+      <thead>
+        <tr>
+          <th></th>
+          <th>
+            <div>06:00 - 14:30</div>
+            <div>{{ .LineCategoryLabel }}</div>
+          </th>
+          <th>
+            <div>14:30 - 23:00</div>
+            <div>{{ .LineCategoryLabel }}</div>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {{- range .Days }}
+        {{- $day := . }}
+        {{- range $i, $slot := .Rows }}
+        <tr class="{{ if eq $i 0 }}vp-day-first{{ end }}{{ if $slot.IsLast }} vp-day-last{{ end }}">
+          {{- if eq $i 0 }}
+          <td class="vp-day-cell" rowspan="{{ len $day.Rows }}">
+            <div class="vp-day-name">{{ $day.WeekdayName }}</div>
+            <div class="vp-day-date">{{ $day.DateFormatted }}</div>
+          </td>
+          {{- end }}
+          <td class="vp-line-cell">
+            {{- if $slot.FMHeading }}
+              <span class="vp-subhead">{{ $slot.FMHeading }}</span>
+            {{- else if $slot.FMEntry }}
+              <span class="vp-entry">
+                <span class="vp-entry-code">{{ $slot.FMEntry.BancoArt }}</span>
+                <span class="vp-entry-name">{{ $slot.FMEntry.ArticleName }}</span>
+                {{- if $slot.FMEntry.IsContinuation }}
+                <span class="vp-entry-forts">Forts.</span>
+                {{- else if $slot.FMEntry.AmountKLabel }}
+                <span class="vp-entry-qty">{{ $slot.FMEntry.AmountKLabel }}</span>
+                {{- end }}
+                {{- if eq $slot.FMEntry.Status "completed" }}
+                <span class="vp-status-ok" title="Klar" aria-label="Klar">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                </span>
+                {{- else if eq $slot.FMEntry.Status "active" }}
+                <span class="vp-status-active" title="Pågående">Pågår{{- if gt $slot.FMEntry.ProgressPct 0 }} {{ $slot.FMEntry.ProgressPct }}%{{- end }}</span>
+                {{- end }}
+              </span>
+            {{- end }}
+          </td>
+          <td class="vp-line-cell">
+            {{- if $slot.EMHeading }}
+              <span class="vp-subhead">{{ $slot.EMHeading }}</span>
+            {{- else if $slot.EMEntry }}
+              <span class="vp-entry">
+                <span class="vp-entry-code">{{ $slot.EMEntry.BancoArt }}</span>
+                <span class="vp-entry-name">{{ $slot.EMEntry.ArticleName }}</span>
+                {{- if $slot.EMEntry.IsContinuation }}
+                <span class="vp-entry-forts">Forts.</span>
+                {{- else if $slot.EMEntry.AmountKLabel }}
+                <span class="vp-entry-qty">{{ $slot.EMEntry.AmountKLabel }}</span>
+                {{- end }}
+                {{- if eq $slot.EMEntry.Status "completed" }}
+                <span class="vp-status-ok" title="Klar" aria-label="Klar">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                </span>
+                {{- else if eq $slot.EMEntry.Status "active" }}
+                <span class="vp-status-active" title="Pågående">Pågår{{- if gt $slot.EMEntry.ProgressPct 0 }} {{ $slot.EMEntry.ProgressPct }}%{{- end }}</span>
+                {{- end }}
+              </span>
+            {{- end }}
+          </td>
+        </tr>
+        {{- end }}
+        {{- end }}
+      </tbody>
+    </table>
+
+    {{- if .OverflowEntries }}
+    <div class="vp-overflow-box">
+      <div class="vp-overflow-title">Ej inrymt i veckans skift (efter fredag 18:00):</div>
+      {{- range .OverflowEntries }}
+      <div>
+        {{ .BancoArt }} {{ .ArticleName }}
+        {{- if .IsContinuation }} Forts.{{- else if .AmountKLabel }} {{ .AmountKLabel }}{{- end }}
+      </div>
+      {{- end }}
+    </div>
+    {{- end }}
+  </main>
+</body>
+</html>

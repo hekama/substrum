@@ -1,0 +1,655 @@
+package views
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+
+	"substrum/internal/production"
+)
+
+// DocumentHead renders the canonical <head> shared across Layout, LoginPage, and LagerFullgodsPage.
+// mode: "full" (all app assets + theme tokens + print CSS), "htmx" (HTMX + minimal styles, e.g. Lager), "minimal" (Login).
+templ DocumentHead(title string, mode string) {
+	<head>
+		<meta charset="UTF-8"/>
+		<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+		<title>{ title } — Substrum</title>
+		<link rel="manifest" href="/manifest.json"/>
+		<meta name="theme-color" content="#0f172a"/>
+		<meta name="mobile-web-app-capable" content="yes"/>
+		<meta name="apple-mobile-web-app-capable" content="yes"/>
+		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+		<meta name="apple-mobile-web-app-title" content="Substrum"/>
+		<link rel="icon" type="image/svg+xml" href="/static/icons/icon.svg"/>
+		<link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png"/>
+		<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png"/>
+		<script>
+			(function () {
+				var STORAGE_KEY = 'substrum_theme';
+				var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+
+				function getStored() {
+					try {
+						var v = window.localStorage.getItem(STORAGE_KEY);
+						return v === 'dark' || v === 'light' ? v : null;
+					} catch (_) {
+						return null;
+					}
+				}
+
+				function resolveDark(pref) {
+					if (pref === 'dark') return true;
+					if (pref === 'light') return false;
+					return Boolean(mq && mq.matches);
+				}
+
+				function applyTheme(dark) {
+					var root = document.documentElement;
+					root.classList.toggle('dark', dark);
+					root.style.colorScheme = dark ? 'dark' : 'light';
+					var meta = document.querySelector('meta[name="theme-color"]');
+					if (meta) {
+						meta.setAttribute('content', dark ? '#020617' : '#0f172a');
+					}
+					document.querySelectorAll('[data-theme-toggle]').forEach(function (btn) {
+						btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+						btn.setAttribute('aria-label', dark ? 'Byt till ljust läge' : 'Byt till mörkt läge');
+						btn.setAttribute('title', dark ? 'Byt till ljust läge' : 'Byt till mörkt läge');
+					});
+				}
+
+				applyTheme(resolveDark(getStored()));
+
+				if (mq) {
+					var onSystemChange = function () {
+						if (!getStored()) {
+							applyTheme(mq.matches);
+						}
+					};
+					if (typeof mq.addEventListener === 'function') {
+						mq.addEventListener('change', onSystemChange);
+					} else if (typeof mq.addListener === 'function') {
+						mq.addListener(onSystemChange);
+					}
+				}
+
+				window.SubstrumTheme = {
+					isDark: function () {
+						return document.documentElement.classList.contains('dark');
+					},
+					set: function (mode) {
+						try {
+							if (mode === 'dark' || mode === 'light') {
+								window.localStorage.setItem(STORAGE_KEY, mode);
+							} else {
+								window.localStorage.removeItem(STORAGE_KEY);
+							}
+						} catch (_) {}
+						applyTheme(resolveDark(mode === 'dark' || mode === 'light' ? mode : null));
+					},
+					toggle: function () {
+						this.set(this.isDark() ? 'light' : 'dark');
+					}
+				};
+
+				document.addEventListener('DOMContentLoaded', function () {
+					applyTheme(resolveDark(getStored()));
+				});
+			})();
+		</script>
+		<script src="https://cdn.tailwindcss.com"></script>
+		<script>
+			tailwind.config = {
+				darkMode: 'class'
+			};
+		</script>
+		if mode == "full" || mode == "htmx" {
+			<script src="https://unpkg.com/htmx.org@2.0.4"></script>
+		}
+		if mode == "full" {
+			<script>
+				(function () {
+					if (typeof window.EventSource !== 'function' || window.__substrumSSEGuarded) return;
+					window.__substrumSSEGuarded = true;
+					var NativeES = window.EventSource;
+					var activeSources = new Set();
+					function GuardedEventSource(url, cfg) {
+						var es = cfg !== undefined ? new NativeES(url, cfg) : new NativeES(url);
+						activeSources.add(es);
+						var origClose = es.close.bind(es);
+						es.close = function () {
+							activeSources.delete(es);
+							return origClose();
+						};
+						return es;
+					}
+					GuardedEventSource.prototype = NativeES.prototype;
+					GuardedEventSource.CONNECTING = NativeES.CONNECTING;
+					GuardedEventSource.OPEN = NativeES.OPEN;
+					GuardedEventSource.CLOSED = NativeES.CLOSED;
+					window.EventSource = GuardedEventSource;
+
+					function closeAllSSE() {
+						activeSources.forEach(function (es) {
+							try { es.close(); } catch (_) {}
+						});
+						activeSources.clear();
+					}
+					window.addEventListener('beforeunload', closeAllSSE);
+					window.addEventListener('pagehide', closeAllSSE);
+				})();
+			</script>
+			<script src="https://unpkg.com/htmx-ext-sse@2.2.2/sse.js"></script>
+			<script src="/static/js/sortable.min.js"></script>
+			<script defer src="/static/js/offline-queue.js"></script>
+			<script defer src="https://unpkg.com/alpinejs@3.14.8/dist/cdn.min.js"></script>
+			<script type="module" src="/static/js/components.js"></script>
+		}
+		<style>
+			:root {
+				--text-primary: #334155;
+				--text-secondary: #475569;
+				--bg-subtle: #f1f5f9;
+				--border-color: #cbd5e1;
+				--brand-primary: #0284c7;
+				--sub-surface: #ffffff;
+				--sub-input-bg: #ffffff;
+				--sub-input-text: #0f172a;
+				--sub-border-dashed: #94a3b8;
+				--sub-divider: #e2e8f0;
+				--sub-muted: #64748b;
+				--sub-chip-bg: #e2e8f0;
+				--sub-btn-bg: #0f172a;
+				--sub-btn-text: #ffffff;
+				--sub-valid-border: #16a34a;
+				--sub-valid-bg: #f0fdf4;
+				--sub-invalid-border: #dc2626;
+				--sub-invalid-bg: #fef2f2;
+				--sub-ok-text: #15803d;
+				--sub-err-text: #b91c1c;
+				--sub-warn-bg: #fef3c7;
+				--sub-warn-text: #92400e;
+				--sub-warn-border: #fcd34d;
+				--sub-sig-filter: none;
+			}
+			html.dark {
+				--text-primary: #e2e8f0;
+				--text-secondary: #cbd5e1;
+				--bg-subtle: #1e293b;
+				--border-color: #334155;
+				--brand-primary: #38bdf8;
+				--sub-surface: #0f172a;
+				--sub-input-bg: #020617;
+				--sub-input-text: #f8fafc;
+				--sub-border-dashed: #475569;
+				--sub-divider: #334155;
+				--sub-muted: #94a3b8;
+				--sub-chip-bg: #1e293b;
+				--sub-btn-bg: #f1f5f9;
+				--sub-btn-text: #0f172a;
+				--sub-valid-border: #22c55e;
+				--sub-valid-bg: #052e16;
+				--sub-invalid-border: #ef4444;
+				--sub-invalid-bg: #450a0a;
+				--sub-ok-text: #4ade80;
+				--sub-err-text: #f87171;
+				--sub-warn-bg: #451a03;
+				--sub-warn-text: #fde68a;
+				--sub-warn-border: #b45309;
+				--sub-sig-filter: invert(0.92);
+			}
+			html.dark body {
+				background-color: #020617;
+				color: #f1f5f9;
+			}
+			[x-cloak] {
+				display: none !important;
+			}
+			.htmx-indicator {
+				display: none;
+			}
+			.htmx-request .htmx-indicator,
+			.htmx-request.htmx-indicator {
+				display: flex;
+			}
+			@page {
+				size: A4 landscape;
+				margin: 10mm;
+			}
+			@media print {
+				html, html.dark, body {
+					color-scheme: light !important;
+					background: #ffffff !important;
+					color: #0f172a !important;
+					min-height: 0 !important;
+					height: auto !important;
+					margin: 0 !important;
+					padding: 0 !important;
+					-webkit-print-color-adjust: exact;
+					print-color-adjust: exact;
+				}
+				input[type="time"]::-webkit-calendar-picker-indicator,
+				input[type="date"]::-webkit-calendar-picker-indicator,
+				input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+				input[type="number"]::-webkit-inner-spin-button,
+				input[type="number"]::-webkit-outer-spin-button {
+					display: none !important;
+					-webkit-appearance: none !important;
+				}
+				input[type="number"] {
+					-moz-appearance: textfield !important;
+					appearance: textfield !important;
+				}
+				select {
+					-webkit-appearance: none !important;
+					-moz-appearance: none !important;
+					appearance: none !important;
+					background-image: none !important;
+				}
+				input::placeholder,
+				textarea::placeholder {
+					color: transparent !important;
+				}
+			}
+		</style>
+	</head>
+}
+
+templ ThemeToggleButton(mobile bool) {
+	if mobile {
+		<button
+			type="button"
+			data-theme-toggle
+			onclick="window.SubstrumTheme && window.SubstrumTheme.toggle()"
+			aria-label="Byt färgtema"
+			title="Byt färgtema"
+			class="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-400"
+		>
+			@IconMoon("w-5 h-5 block dark:hidden")
+			@IconSun("w-5 h-5 hidden dark:block")
+		</button>
+	} else {
+		<button
+			type="button"
+			data-theme-toggle
+			onclick="window.SubstrumTheme && window.SubstrumTheme.toggle()"
+			aria-label="Byt färgtema"
+			title="Byt färgtema"
+			class="ml-1 inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white focus:outline-none focus:ring-2 focus:ring-slate-400"
+		>
+			@IconMoon("w-4 h-4 block dark:hidden")
+			@IconSun("w-4 h-4 hidden dark:block")
+		</button>
+	}
+}
+
+// LogoutButton renders a consistent POST /logout button ("desktop", "mobile", or "dark-bar").
+templ LogoutButton(variant string) {
+	<form method="POST" action="/logout" class="inline shrink-0">
+		if variant == "dark-bar" {
+			<button
+				type="submit"
+				class="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700 active:bg-slate-600"
+			>
+				@IconLogout("w-4 h-4")
+				Logga ut
+			</button>
+		} else if variant == "mobile" {
+			<button
+				type="submit"
+				class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+			>
+				@IconLogout("w-4 h-4")
+				Logga ut
+			</button>
+		} else {
+			<button
+				type="submit"
+				class="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+				title="Logga ut"
+			>
+				@IconLogout("w-3.5 h-3.5")
+				Logga ut
+			</button>
+		}
+	</form>
+}
+
+// RealtimeBadge renders the canonical pulsing SSE sync status badge.
+templ RealtimeBadge() {
+	<span class="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 rounded-full px-2.5 py-0.5">
+		<span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
+		Realtidssynk
+	</span>
+}
+
+// AlertBanner renders a uniform flash/error/warning banner (no-op when msg is empty).
+// kind: "success", "error", "warning".
+templ AlertBanner(kind string, msg string) {
+	if msg != "" {
+		if kind == "error" {
+			<div role="alert" class="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 px-4 py-2.5 text-sm font-medium text-red-800 dark:text-red-300 flex items-start gap-2">
+				@IconAlertCircle("w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400")
+				<span>{ msg }</span>
+			</div>
+		} else if kind == "warning" {
+			<div role="status" class="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 px-4 py-2.5 text-sm font-medium text-amber-900 dark:text-amber-200 flex items-start gap-2">
+				@IconWarning("w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400")
+				<span>{ msg }</span>
+			</div>
+		} else {
+			<div role="status" class="rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 px-4 py-2.5 text-sm font-medium text-emerald-800 dark:text-emerald-300">
+				{ msg }
+			</div>
+		}
+	}
+}
+
+// ModalShell wraps HTMX #modal-root popups with uniform backdrop click, header, and close button.
+// Escape-key closing is handled globally in LayoutWithContext.
+templ ModalShell(title string, subtitle string, maxWidthClass string) {
+	<div
+		class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4"
+		onclick="if(event.target === this) document.getElementById('modal-root').innerHTML = ''"
+	>
+		<div class={ "w-full " + maxWidthClass + " max-h-[90vh] flex flex-col rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden" }>
+			<div class="flex items-start justify-between gap-3 px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 shrink-0">
+				<div class="min-w-0">
+					<h3 class="text-base font-bold text-slate-900 dark:text-slate-100 truncate">{ title }</h3>
+					if subtitle != "" {
+						<p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">{ subtitle }</p>
+					}
+				</div>
+				<button
+					type="button"
+					onclick="document.getElementById('modal-root').innerHTML = ''"
+					aria-label="Stäng"
+					class="text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-bold text-xl leading-none px-2 py-0.5 shrink-0"
+				>
+					×
+				</button>
+			</div>
+			{ children... }
+		</div>
+	</div>
+}
+
+// ReportDocumentActions renders the shared "Öppna flik" + "Skriv ut / PDF" controls for A4 iframe previews.
+templ ReportDocumentActions(docURL string) {
+	<a
+		href={ templ.SafeURL(docURL) }
+		target="_blank"
+		rel="noopener"
+		class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+		title="Öppna fristående A4-dokument i ny flik"
+	>
+		@IconExternalLink("w-4 h-4")
+		Öppna flik
+	</a>
+	<button
+		type="button"
+		onclick="const f = document.getElementById('doc-preview'); if (f && f.contentWindow) { f.contentWindow.focus(); f.contentWindow.print(); }"
+		class="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 px-3.5 py-2 text-sm font-medium text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white"
+	>
+		@IconPrinter("w-4 h-4")
+		Skriv ut / PDF
+	</button>
+}
+
+// ReportPreviewFrame renders the standalone layout-locked A4 iframe preview container.
+templ ReportPreviewFrame(src string, title string) {
+	<div class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-200 dark:bg-slate-800 shadow-sm overflow-hidden">
+		<iframe
+			id="doc-preview"
+			src={ src }
+			title={ title }
+			class="block w-full h-[calc(100vh-13.5rem)] min-h-[720px] border-0 bg-slate-200"
+		></iframe>
+	</div>
+}
+
+// BomInfoButton renders the shared BOM & Recept HTMX modal trigger button.
+templ BomInfoButton(hxGet string, sizeClass string, title string) {
+	<button
+		type="button"
+		hx-get={ hxGet }
+		hx-target="#modal-root"
+		hx-swap="innerHTML"
+		title={ title }
+		aria-label="Visa fryst BOM och Recept"
+		class={ "inline-flex items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-700 " + sizeClass }
+	>
+		@IconInfo("w-4 h-4")
+	</button>
+}
+
+// WeekSwitcher renders the shared ← [Week dropdown] → navigation bar used in Planering and Schema.
+// When hxTarget is non-empty (e.g. "#staff-schedule-view"), navigation swaps only that fragment via HTMX
+// with URL push-state so switching weeks is instant and keeps SSE/assets alive.
+templ WeekSwitcher(action string, prevHref string, nextHref string, prevLabel string, nextLabel string, weekKey string, options []WeekOption, hiddenName string, hiddenVal string, extraHiddenName string, extraHiddenVal string, hxTarget string) {
+	<div class="flex flex-wrap items-center gap-2">
+		if hxTarget != "" {
+			<a
+				href={ templ.SafeURL(prevHref) }
+				hx-get={ prevHref }
+				hx-target={ hxTarget }
+				hx-swap="innerHTML"
+				hx-push-url="true"
+				class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+			>
+				{ prevLabel }
+			</a>
+			<form
+				method="GET"
+				action={ templ.SafeURL(action) }
+				class="inline-flex"
+			>
+				if hiddenName != "" && hiddenVal != "" {
+					<input type="hidden" name={ hiddenName } value={ hiddenVal }/>
+				}
+				if extraHiddenName != "" && extraHiddenVal != "" {
+					<input type="hidden" name={ extraHiddenName } value={ extraHiddenVal }/>
+				}
+				<select
+					name="week"
+					hx-get={ action }
+					hx-include="closest form"
+					hx-target={ hxTarget }
+					hx-swap="innerHTML"
+					hx-push-url="true"
+					hx-trigger="change"
+					class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100"
+				>
+					for _, opt := range options {
+						<option value={ opt.Key } selected?={ opt.Key == weekKey }>{ opt.Label }</option>
+					}
+				</select>
+			</form>
+			<a
+				href={ templ.SafeURL(nextHref) }
+				hx-get={ nextHref }
+				hx-target={ hxTarget }
+				hx-swap="innerHTML"
+				hx-push-url="true"
+				class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+			>
+				{ nextLabel }
+			</a>
+		} else {
+			<a
+				href={ templ.SafeURL(prevHref) }
+				class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+			>
+				{ prevLabel }
+			</a>
+			<form method="GET" action={ templ.SafeURL(action) } class="inline-flex">
+				if hiddenName != "" && hiddenVal != "" {
+					<input type="hidden" name={ hiddenName } value={ hiddenVal }/>
+				}
+				if extraHiddenName != "" && extraHiddenVal != "" {
+					<input type="hidden" name={ extraHiddenName } value={ extraHiddenVal }/>
+				}
+				<select
+					name="week"
+					onchange="this.form.submit()"
+					class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100"
+				>
+					for _, opt := range options {
+						<option value={ opt.Key } selected?={ opt.Key == weekKey }>{ opt.Label }</option>
+					}
+				</select>
+			</form>
+			<a
+				href={ templ.SafeURL(nextHref) }
+				class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+			>
+				{ nextLabel }
+			</a>
+		}
+	</div>
+}
+
+// BatchInlineMetaEditors renders the shared Display Start Counter + Lid Batch (<ui-gemini-input>)
+// inline editors used in both ActiveBatchCard (Batchlogg) and BatchMobileView (KVA mobile).
+templ BatchInlineMetaEditors(b BatchDetail, redirectURL string, boxed bool) {
+	<div
+		x-data="{ editStart: false, editLid: false }"
+		class={ batchInlineMetaClass(boxed) }
+	>
+		<div>
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<span class="text-slate-600 dark:text-slate-300">
+					Starträkneverk:
+					<strong class="font-mono text-slate-900 dark:text-slate-100 ml-1">{ formatIntSV(int(b.DisplayStartCount)) }</strong>
+				</span>
+				<button
+					type="button"
+					@click="editStart = !editStart"
+					class="text-[11px] font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+					x-text="editStart ? 'Avbryt' : 'Ändra'"
+				></button>
+			</div>
+			<form x-show="editStart" x-cloak method="POST" action={ templ.SafeURL(fmt.Sprintf("/batches/%d/update", b.ID)) } class="mt-1.5 flex items-center gap-2">
+				<input type="hidden" name="redirect" value={ redirectURL }/>
+				<input
+					name="display_start_count"
+					type="number"
+					min="0"
+					inputmode="numeric"
+					value={ strconv.FormatInt(b.DisplayStartCount, 10) }
+					placeholder="0"
+					class="w-32 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1 font-mono text-xs"
+				/>
+				<button type="submit" class="rounded bg-slate-900 dark:bg-slate-100 px-2.5 py-1 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
+					Spara
+				</button>
+			</form>
+		</div>
+		<div class="pt-1.5 border-t border-slate-200 dark:border-slate-700">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<span class="text-slate-600 dark:text-slate-300">
+					Batchnr lock:
+					if b.LidBatchNo != "" {
+						<strong class="font-mono text-slate-900 dark:text-slate-100 ml-1">{ b.LidBatchNo }</strong>
+					} else {
+						<span class="italic text-slate-500 dark:text-slate-400 ml-1">Ej angivet</span>
+					}
+				</span>
+				<button
+					type="button"
+					@click="editLid = !editLid"
+					class="text-[11px] font-semibold text-sky-700 dark:text-sky-400 hover:underline"
+					x-text="editLid ? 'Avbryt' : 'Ändra / Fota'"
+				></button>
+			</div>
+			<form x-show="editLid" x-cloak method="POST" action={ templ.SafeURL(fmt.Sprintf("/batches/%d/update", b.ID)) } class="mt-1.5 flex items-start gap-2 max-w-sm">
+				<input type="hidden" name="redirect" value={ redirectURL }/>
+				<div class="flex-1 min-w-0">
+					<ui-gemini-input
+						name="lid_batch_no"
+						value={ b.LidBatchNo }
+						placeholder="t.ex. Silver 261007L21"
+						extract-type="lid_batch"
+						save-image
+						batch-id={ strconv.FormatInt(b.ID, 10) }
+						{ compareExpectedAttrs(frozenBomLidName(b.BomSnapshot))... }
+					></ui-gemini-input>
+				</div>
+				<button type="submit" class="shrink-0 rounded-lg bg-slate-900 dark:bg-slate-100 px-3 py-2 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
+					Spara
+				</button>
+			</form>
+		</div>
+	</div>
+}
+
+func batchInlineMetaClass(boxed bool) string {
+	if boxed {
+		return "rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs space-y-2"
+	}
+	return "text-xs space-y-1.5 pt-1"
+}
+
+// StaffMemberFields renders the shared 8-field staff input grid used for both create and edit forms.
+templ StaffMemberFields(m StaffMemberRow, teams []TeamRow, isCreate bool) {
+	{{
+		selectedRole := m.AppRole
+		if selectedRole == "" && isCreate {
+			selectedRole = "op1"
+		}
+	}}
+	<div>
+		<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
+			if isCreate {
+				Anställningsnr *
+			} else {
+				Anställningsnr
+			}
+		</label>
+		<input name="personal_id" required value={ m.PersonalID } placeholder="t.ex. 42" class={ inputClass + " font-mono" }/>
+	</div>
+	<div>
+		<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">
+			if isCreate {
+				Namn *
+			} else {
+				Namn
+			}
+		</label>
+		<input name="name" required value={ m.Name } placeholder="Förnamn Efternamn" class={ inputClass }/>
+	</div>
+	<div>
+		<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">E-post</label>
+		<input name="email" type="email" value={ m.Email } placeholder="namn@13protein.com" class={ inputClass }/>
+	</div>
+	<div>
+		<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Telefon</label>
+		<input name="phone" type="text" value={ m.Phone } placeholder="+46..." class={ inputClass }/>
+	</div>
+	<div>
+		<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1">Systemroll</label>
+		<select name="app_role" class={ inputClass }>
+			for _, r := range production.AppRoles {
+				<option value={ r } selected?={ r == selectedRole }>{ production.AppRoleLabel(r) } ({ r })</option>
+			}
+		</select>
+	</div>
+	<div class="col-span-2">
+		<label class="block font-semibold text-slate-600 dark:text-slate-400 mb-1.5">Kompetenser (positioner)</label>
+		<div class="flex flex-wrap gap-2">
+			for _, pos := range production.AllOpPositions {
+				<label class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+					<input
+						type="checkbox"
+						name="competencies"
+						value={ pos.Code }
+						checked?={ slices.Contains(m.Competencies, pos.Code) }
+						class="rounded border-slate-300 dark:border-slate-600 text-slate-900"
+					/>
+					<span>{ pos.OpLabel }</span>
+				</label>
+			}
+		</div>
+	</div>
+}

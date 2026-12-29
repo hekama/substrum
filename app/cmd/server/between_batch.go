@@ -297,6 +297,9 @@ func registerBetweenBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool) {
 			http.Error(w, "Ogiltig linje", http.StatusBadRequest)
 			return
 		}
+		if _, ok := requireLineScope(w, r, pool, machineID); !ok {
+			return
+		}
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "Kunde inte läsa formulärdata", http.StatusBadRequest)
 			return

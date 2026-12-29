@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -271,20 +272,40 @@ func TestLookupExtractPromptAndParseExtractFieldJSON(t *testing.T) {
 		}
 	})
 
-	t.Run("parses valid, nullable, and fenced JSON", func(t *testing.T) {
+	t.Run("parses valid, nullable, and fenced JSON with and without comparison fields", func(t *testing.T) {
 		got, err := ParseExtractFieldJSON(`{"value":" 261234-A ","confidence":"HIGH","notes":" Tydlig "}`)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got.Value == nil || *got.Value != "261234-A" || got.Confidence != "high" || got.Notes != "Tydlig" {
+		if got.Value == nil || *got.Value != "261234-A" || got.Confidence != "high" || got.Notes != "Tydlig" ||
+			got.ProductName != nil || got.MatchStatus != "" || got.MatchNote != "" {
 			t.Fatalf("unexpected parsed result: %+v", got)
 		}
 
-		nullRes, err := ParseExtractFieldJSON("```json\n{\"value\":null,\"confidence\":\"low\",\"notes\":\"Suddig\"}\n```")
+		withCmp, err := ParseExtractFieldJSON(`{"value":"261007L21","product_name":" 202 CDL Silver ","confidence":"high","notes":"","match_status":"MATCH","match_note":" Stämmer: '202 CDL Silver' matchar 'Lock 202 Silver'. "}`)
+		if err != nil {
+			t.Fatalf("unexpected error with comparison fields: %v", err)
+		}
+		if withCmp.Value == nil || *withCmp.Value != "261007L21" ||
+			withCmp.ProductName == nil || *withCmp.ProductName != "202 CDL Silver" ||
+			withCmp.MatchStatus != "match" ||
+			withCmp.MatchNote != "Stämmer: '202 CDL Silver' matchar 'Lock 202 Silver'." {
+			t.Fatalf("unexpected comparison parsed result: %+v", withCmp)
+		}
+
+		mismatchRes, err := ParseExtractFieldJSON(`{"value":"261007L21","product_name":"CDL 202 Black Ends","confidence":"high","notes":"","match_status":"mismatch","match_note":"Avvikelse: Etiketten anger 'Svart', men BOM kräver 'Silver'."}`)
+		if err != nil {
+			t.Fatalf("unexpected error on mismatch JSON: %v", err)
+		}
+		if mismatchRes.MatchStatus != "mismatch" || mismatchRes.ProductName == nil || *mismatchRes.ProductName != "CDL 202 Black Ends" {
+			t.Fatalf("unexpected mismatch parsed result: %+v", mismatchRes)
+		}
+
+		nullRes, err := ParseExtractFieldJSON("```json\n{\"value\":null,\"product_name\":null,\"confidence\":\"low\",\"notes\":\"Suddig\",\"match_status\":\"bogus\"}\n```")
 		if err != nil {
 			t.Fatalf("unexpected error on null JSON: %v", err)
 		}
-		if nullRes.Value != nil || nullRes.Confidence != "low" || nullRes.Notes != "Suddig" {
+		if nullRes.Value != nil || nullRes.ProductName != nil || nullRes.Confidence != "low" || nullRes.Notes != "Suddig" || nullRes.MatchStatus != "" {
 			t.Fatalf("unexpected null parsed result: %+v", nullRes)
 		}
 	})
@@ -299,28 +320,63 @@ func TestLookupExtractPromptAndParseExtractFieldJSON(t *testing.T) {
 func TestClientExtractField(t *testing.T) {
 	t.Run("rejects unknown extract_type before calling API", func(t *testing.T) {
 		c := &Client{APIKey: "test-key"}
-		_, err := c.ExtractField(context.Background(), "does_not_exist", "image/png", tinyPNG)
+		_, err := c.ExtractField(context.Background(), "does_not_exist", "image/png", tinyPNG, "")
 		if !errors.Is(err, ErrUnknownExtractType) {
 			t.Fatalf("err = %v, want ErrUnknownExtractType", err)
 		}
 	})
 
-	t.Run("calls Gemini with responseMimeType application/json and parses value", func(t *testing.T) {
+	t.Run("calls Gemini without compareExpected and strips spurious match fields", func(t *testing.T) {
 		var gotKey string
+		var gotBody string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			gotKey = r.Header.Get("x-goog-api-key")
+			raw, _ := io.ReadAll(r.Body)
+			gotBody = string(raw)
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"{\"value\":\"Silver 261007L21\",\"confidence\":\"high\",\"notes\":\"\"}"}]}}]}`))
+			_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"{\"value\":\"Silver 261007L21\",\"product_name\":\"202 CDL Silver\",\"confidence\":\"high\",\"notes\":\"\",\"match_status\":\"match\",\"match_note\":\"ignored\"}"}]}}]}`))
 		}))
 		defer srv.Close()
 
 		c := &Client{APIKey: "k-123", EndpointFormat: srv.URL + "/%s", HTTPClient: srv.Client()}
-		res, err := c.ExtractField(context.Background(), "lid_batch", "image/png", tinyPNG)
+		res, err := c.ExtractField(context.Background(), "lid_batch", "image/png", tinyPNG, "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if gotKey != "k-123" || res.Value == nil || *res.Value != "Silver 261007L21" || res.Confidence != "high" {
 			t.Fatalf("unexpected result: key=%q res=%+v", gotKey, res)
+		}
+		if res.ProductName == nil || *res.ProductName != "202 CDL Silver" {
+			t.Fatalf("expected product_name even without compareExpected, got %+v", res)
+		}
+		if res.MatchStatus != "" || res.MatchNote != "" {
+			t.Fatalf("expected empty match fields when compareExpected is blank, got %+v", res)
+		}
+		if strings.Contains(gotBody, "Product comparison required") {
+			t.Fatalf("prompt should not include comparison block when compareExpected is empty")
+		}
+	})
+
+	t.Run("appends semantic comparison instructions and parses match fields when compareExpected is set", func(t *testing.T) {
+		var gotBody string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			gotBody = string(raw)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"{\"value\":\"261007L21\",\"product_name\":\"CDL 202 Black Ends/Black Tab\",\"confidence\":\"high\",\"notes\":\"\",\"match_status\":\"match\",\"match_note\":\"Stämmer: Svart lock 202 matchar BOM.\"}"}]}}]}`))
+		}))
+		defer srv.Close()
+
+		c := &Client{APIKey: "k-123", EndpointFormat: srv.URL + "/%s", HTTPClient: srv.Client()}
+		res, err := c.ExtractField(context.Background(), "lid_batch", "image/png", tinyPNG, "CDL 202 Black Ends/Black Tab")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !strings.Contains(gotBody, "CDL 202 Black Ends/Black Tab") || !strings.Contains(gotBody, "match_status") || !strings.Contains(gotBody, "product_name") {
+			t.Fatalf("request body missing expected comparison prompt/schema: %s", gotBody)
+		}
+		if res.MatchStatus != "match" || res.MatchNote == "" || res.ProductName == nil || *res.ProductName != "CDL 202 Black Ends/Black Tab" {
+			t.Fatalf("unexpected comparison result: %+v", res)
 		}
 	})
 }

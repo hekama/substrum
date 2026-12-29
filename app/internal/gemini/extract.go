@@ -1,16 +1,11 @@
 package gemini
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"strings"
-	"time"
 )
 
 // ErrUnknownExtractType is returned when an unsupported extract_type is requested.
@@ -18,9 +13,12 @@ var ErrUnknownExtractType = errors.New("unknown extract_type")
 
 // ExtractFieldResult is the structured JSON response from Gemini for single-field OCR/vision extraction.
 type ExtractFieldResult struct {
-	Value      *string `json:"value"`
-	Confidence string  `json:"confidence"` // "high", "medium", or "low"
-	Notes      string  `json:"notes"`
+	Value       *string `json:"value"`
+	Confidence  string  `json:"confidence"`             // "high", "medium", or "low"
+	Notes       string  `json:"notes"`
+	ProductName *string `json:"product_name,omitempty"`
+	MatchStatus string  `json:"match_status,omitempty"` // "match", "mismatch", "uncertain", or ""
+	MatchNote   string  `json:"match_note,omitempty"`
 }
 
 // ExtractPromptSpec defines a registered extraction type and its Gemini instruction prompt.
@@ -36,12 +34,12 @@ var extractPromptRegistry = map[string]ExtractPromptSpec{
 	"lid_batch": {
 		Type:        "lid_batch",
 		Description: "Batch-/lotnummer från lockpallflagga eller lockkartong",
-		Prompt: `Du läser ett foto av en pallflagga, kartongetikett eller förpackningsetikett för burklock (can ends / lids) i dryckesproduktion.
-Extrahera lockets batchnummer / lot-kod (t.ex. GS1 AI 10, "Batch", "Lot", "Batchnr", eller tillverkningskod som "261007L21", "Silver 261007L21", "261234-A").
-Returnera enbart giltig JSON enligt schemat:
-- value: Den avlästa batch-/lotkoden exakt som tryckt, eller null om ingen kod kan läsas.
-- confidence: "high" om tydligt och entydigt, "medium" om något oskarpt, "low" om osäkert eller oläsbart.
-- notes: Kort svensk kommentar om etiketten är suddig eller tvetydig (tom sträng om tydlig).`,
+		Prompt: `You are reading a photo of a pallet flag, carton label, or packaging label for beverage can lids (can ends / lids / burklock).
+Extract the following fields and return ONLY valid JSON matching the schema:
+- value: The printed batch/lot code exactly as shown (look for GS1 AI 10, "Batch", "Lot", "Batchnr", "Parti", or manufacturing codes such as "261007L21", "Silver 261007L21", "261234-A"), or null if unreadable.
+- product_name: The exact printed product name/description on the label (e.g. lid type, size, color, tab color such as "CDL 202 Black Ends/Black Tab" or "202 CDL Silver"), or null if not visible.
+- confidence: "high" if clear and unambiguous, "medium" if slightly blurry, "low" if uncertain or unreadable.
+- notes: A brief comment in Swedish if the label is blurry or ambiguous (empty string if clear).`,
 	},
 }
 
@@ -62,139 +60,86 @@ func SupportedExtractTypes() []string {
 }
 
 // ExtractField sends an in-memory image to Gemini generateContent using the registered prompt
-// for extractType and returns the parsed JSON result.
-func (c *Client) ExtractField(ctx context.Context, extractType, mimeType string, imageBytes []byte) (ExtractFieldResult, error) {
+// for extractType and returns the parsed JSON result. When compareExpected is non-empty,
+// Gemini also semantically compares the extracted product_name against compareExpected.
+func (c *Client) ExtractField(ctx context.Context, extractType, mimeType string, imageBytes []byte, compareExpected string) (ExtractFieldResult, error) {
 	spec, ok := LookupExtractPrompt(extractType)
 	if !ok {
 		return ExtractFieldResult{}, fmt.Errorf("%w: %q", ErrUnknownExtractType, extractType)
 	}
-	if c == nil || strings.TrimSpace(c.APIKey) == "" {
-		return ExtractFieldResult{}, ErrNotConfigured
-	}
-	if !isAllowedImageMIME(strings.ToLower(strings.TrimSpace(mimeType))) {
-		return ExtractFieldResult{}, fmt.Errorf("%w: %s", ErrUnsupportedMIME, mimeType)
-	}
-	if len(imageBytes) == 0 || len(imageBytes) > MaxImageBytes {
-		return ExtractFieldResult{}, fmt.Errorf("ogiltig bildstorlek (%d bytes)", len(imageBytes))
-	}
 
-	model := strings.TrimSpace(c.Model)
-	if model == "" {
-		model = DefaultModel
-	}
-	endpointFmt := strings.TrimSpace(c.EndpointFormat)
-	if endpointFmt == "" {
-		endpointFmt = DefaultEndpointFormat
-	}
-	timeout := c.Timeout
-	if timeout <= 0 {
-		timeout = DefaultTimeout
-	}
-	callCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	httpClient := c.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: timeout + 5*time.Second}
-	}
-
-	reqBody := map[string]any{
-		"contents": []map[string]any{
-			{
-				"parts": []map[string]any{
-					{"text": spec.Prompt},
-					{
-						"inline_data": map[string]any{
-							"mime_type": mimeType,
-							"data":      base64.StdEncoding.EncodeToString(imageBytes),
-						},
-					},
-				},
-			},
+	expected := strings.TrimSpace(compareExpected)
+	promptText := spec.Prompt
+	schemaProps := map[string]any{
+		"value": map[string]any{
+			"type":     "STRING",
+			"nullable": true,
 		},
-		"generationConfig": map[string]any{
-			"temperature":      0,
-			"responseMimeType": "application/json",
-			"responseSchema": map[string]any{
-				"type": "OBJECT",
-				"properties": map[string]any{
-					"value": map[string]any{
-						"type":     "STRING",
-						"nullable": true,
-					},
-					"confidence": map[string]any{
-						"type": "STRING",
-						"enum": []string{"high", "medium", "low"},
-					},
-					"notes": map[string]any{
-						"type": "STRING",
-					},
-				},
-				"required": []string{"confidence", "notes"},
-			},
+		"product_name": map[string]any{
+			"type":     "STRING",
+			"nullable": true,
+		},
+		"confidence": map[string]any{
+			"type": "STRING",
+			"enum": []string{"high", "medium", "low"},
+		},
+		"notes": map[string]any{
+			"type": "STRING",
+		},
+		"match_status": map[string]any{
+			"type":     "STRING",
+			"enum":     []string{StatusMatch, StatusMismatch, "uncertain"},
+			"nullable": true,
+		},
+		"match_note": map[string]any{
+			"type": "STRING",
 		},
 	}
+	requiredFields := []string{"confidence", "notes"}
 
-	rawReq, err := json.Marshal(reqBody)
+	if expected != "" {
+		promptText += fmt.Sprintf(`
+
+Product comparison required:
+Expected product from the batch's frozen BOM: %q
+Semantically compare the extracted product_name on the label against the expected product above.
+- Account for Swedish vs English equivalents (e.g., "Silver" = "Silver", "Svart" = "Black", "Guld" = "Gold", "Lock" = "Ends"/"Lid", "Flärp" = "Tab") and supplier shorthand vs internal BOM naming.
+- Flag any real discrepancy in color, tab color, size/diameter (e.g. 202 vs 200), or product type as "mismatch".
+- Use "match" when the label clearly describes the same lid/product as expected.
+- Use "uncertain" if product_name is missing, obscured, or cannot be confidently verified against the expected product.
+- Set match_status to "match", "mismatch", or "uncertain".
+- Set match_note to a brief explanation in Swedish (e.g. "Stämmer: '202 CDL Silver' matchar 'Lock 202 Silver'." or "Avvikelse: Etiketten anger 'Svart', men BOM kräver 'Silver'.").`, expected)
+		requiredFields = append(requiredFields, "match_status", "match_note")
+	}
+
+	respBytes, err := c.generateJSON(ctx, promptText, mimeType, imageBytes, schemaProps, requiredFields)
 	if err != nil {
-		return ExtractFieldResult{}, fmt.Errorf("marshal gemini extract request: %w", err)
+		return ExtractFieldResult{}, err
 	}
 
-	endpoint := fmt.Sprintf(endpointFmt, model)
-	httpReq, err := http.NewRequestWithContext(callCtx, http.MethodPost, endpoint, bytes.NewReader(rawReq))
+	res, err := ParseExtractFieldResponse(respBytes)
 	if err != nil {
-		return ExtractFieldResult{}, fmt.Errorf("build gemini extract request: %w", err)
+		return ExtractFieldResult{}, err
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("x-goog-api-key", strings.TrimSpace(c.APIKey))
-
-	resp, err := httpClient.Do(httpReq)
-	if err != nil {
-		return ExtractFieldResult{}, fmt.Errorf("call gemini api: %w", err)
+	if expected == "" {
+		res.MatchStatus = ""
+		res.MatchNote = ""
 	}
-	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return ExtractFieldResult{}, fmt.Errorf("read gemini response: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return ExtractFieldResult{}, fmt.Errorf("gemini api status %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
-	}
-
-	return ParseExtractFieldResponse(respBytes)
+	return res, nil
 }
 
 // ParseExtractFieldResponse extracts and parses the JSON payload inside a Gemini generateContent envelope.
 func ParseExtractFieldResponse(respBytes []byte) (ExtractFieldResult, error) {
-	var apiResp struct {
-		Candidates []struct {
-			Content struct {
-				Parts []struct {
-					Text string `json:"text"`
-				} `json:"parts"`
-			} `json:"content"`
-		} `json:"candidates"`
+	rawText, err := extractGenerateContentText(respBytes)
+	if err != nil {
+		return ExtractFieldResult{}, err
 	}
-	if err := json.Unmarshal(respBytes, &apiResp); err != nil {
-		return ExtractFieldResult{}, fmt.Errorf("decode gemini envelope: %w", err)
-	}
-	if len(apiResp.Candidates) == 0 || len(apiResp.Candidates[0].Content.Parts) == 0 {
-		return ExtractFieldResult{}, errors.New("tomt svar från Gemini")
-	}
-	return ParseExtractFieldJSON(apiResp.Candidates[0].Content.Parts[0].Text)
+	return ParseExtractFieldJSON(rawText)
 }
 
 // ParseExtractFieldJSON parses and sanitizes a generic Gemini field extraction JSON string.
 func ParseExtractFieldJSON(raw string) (ExtractFieldResult, error) {
-	s := strings.TrimSpace(raw)
-	if strings.HasPrefix(s, "```") {
-		s = strings.TrimPrefix(s, "```json")
-		s = strings.TrimPrefix(s, "```JSON")
-		s = strings.TrimPrefix(s, "```")
-		s = strings.TrimSuffix(s, "```")
-		s = strings.TrimSpace(s)
-	}
+	s := stripMarkdownCodeFence(raw)
 	if s == "" {
 		return ExtractFieldResult{}, errors.New("tomt JSON-svar från Gemini")
 	}
@@ -206,6 +151,15 @@ func ParseExtractFieldJSON(raw string) (ExtractFieldResult, error) {
 
 	res.Value = cleanOptionalString(res.Value)
 	res.Notes = strings.TrimSpace(res.Notes)
+	res.ProductName = cleanOptionalString(res.ProductName)
+	res.MatchNote = strings.TrimSpace(res.MatchNote)
+
+	switch strings.ToLower(strings.TrimSpace(res.MatchStatus)) {
+	case "match", "mismatch", "uncertain":
+		res.MatchStatus = strings.ToLower(strings.TrimSpace(res.MatchStatus))
+	default:
+		res.MatchStatus = ""
+	}
 
 	switch strings.ToLower(strings.TrimSpace(res.Confidence)) {
 	case "high", "medium", "low":

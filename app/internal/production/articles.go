@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -72,22 +73,33 @@ var (
 
 // IsValidArticleStatus returns true for canonical Swedish article statuses.
 func IsValidArticleStatus(status string) bool {
-	for _, s := range ValidArticleStatuses {
-		if s == status {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ValidArticleStatuses, status)
 }
 
 // IsValidBomItemType returns true for supported BOM item categories.
 func IsValidBomItemType(t string) bool {
-	for _, v := range ValidBomItemTypes {
-		if v == t {
-			return true
+	return slices.Contains(ValidBomItemTypes, t)
+}
+
+// validGS1CheckDigit validates the modulo-10 check digit of a 13- or 14-digit GS1 code.
+func validGS1CheckDigit(digits string) bool {
+	if len(digits) == 13 {
+		digits = "0" + digits
+	}
+	if len(digits) != 14 {
+		return false
+	}
+	sum := 0
+	for i := 0; i < 13; i++ {
+		d := int(digits[i] - '0')
+		if i%2 == 0 {
+			sum += d * 3
+		} else {
+			sum += d
 		}
 	}
-	return false
+	check := (10 - (sum % 10)) % 10
+	return check == int(digits[13]-'0')
 }
 
 // IsValidEAN13 validates an EAN-13 barcode check digit.
@@ -97,20 +109,7 @@ func IsValidEAN13(raw string) bool {
 	if s == "" || s == "0000000000000" {
 		return true
 	}
-	if !ean13DigitsRe.MatchString(s) {
-		return false
-	}
-	sum := 0
-	for i := 0; i < 12; i++ {
-		d := int(s[i] - '0')
-		if i%2 == 0 {
-			sum += d
-		} else {
-			sum += d * 3
-		}
-	}
-	check := (10 - (sum % 10)) % 10
-	return check == int(s[12]-'0')
+	return ean13DigitsRe.MatchString(s) && validGS1CheckDigit(s)
 }
 
 // IsValidGTIN13Or14 validates a 13- or 14-digit GTIN check digit.
@@ -120,24 +119,7 @@ func IsValidGTIN13Or14(raw string) bool {
 	if s == "" || s == "0" || s == "0000000000000" || s == "00000000000000" {
 		return true
 	}
-	if !gtin13Or14Re.MatchString(s) {
-		return false
-	}
-	padded := s
-	if len(padded) == 13 {
-		padded = "0" + padded
-	}
-	sum := 0
-	for i := 0; i < 13; i++ {
-		d := int(padded[i] - '0')
-		if i%2 == 0 {
-			sum += d * 3
-		} else {
-			sum += d
-		}
-	}
-	check := (10 - (sum % 10)) % 10
-	return check == int(padded[13]-'0')
+	return gtin13Or14Re.MatchString(s) && validGS1CheckDigit(s)
 }
 
 // NormalizeBarcode strips whitespace from a barcode string.

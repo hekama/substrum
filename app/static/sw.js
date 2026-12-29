@@ -1,10 +1,11 @@
 // Substrum minimal Service Worker (static asset caching only — NOT an offline-first SPA)
-const CACHE_NAME = 'substrum-static-v2';
+const CACHE_NAME = 'substrum-static-v4';
 const PRECACHE_ASSETS = [
   '/manifest.json',
   '/static/js/components.js',
   '/static/js/sortable.min.js',
   '/static/js/offline-queue.js',
+  '/static/icons/logo.png',
   '/static/icons/icon-192.png',
   '/static/icons/icon-512.png',
   '/static/icons/icon-maskable-512.png',
@@ -64,7 +65,11 @@ self.addEventListener('fetch', (event) => {
           })
           .catch(() => cached);
 
-        return cached || networkFetch;
+        if (cached) {
+          event.waitUntil(networkFetch);
+          return cached;
+        }
+        return networkFetch;
       })
     )
   );

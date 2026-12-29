@@ -1,18 +1,7 @@
 import { LitElement, html, css } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { Html5Qrcode, Html5QrcodeSupportedFormats } from "html5-qrcode";
+import type { Html5Qrcode } from "html5-qrcode";
 import { faIcon, faIconHtml } from "./icons";
-
-const SCAN_FORMATS = [
-  Html5QrcodeSupportedFormats.EAN_13,
-  Html5QrcodeSupportedFormats.EAN_8,
-  Html5QrcodeSupportedFormats.CODE_128,
-  Html5QrcodeSupportedFormats.CODE_39,
-  Html5QrcodeSupportedFormats.UPC_A,
-  Html5QrcodeSupportedFormats.UPC_E,
-  Html5QrcodeSupportedFormats.QR_CODE,
-  Html5QrcodeSupportedFormats.DATA_MATRIX,
-];
 
 @customElement("sub-barcode-scanner")
 export class SubBarcodeScanner extends LitElement {
@@ -215,16 +204,28 @@ export class SubBarcodeScanner extends LitElement {
     const header = document.createElement("div");
     header.style.cssText =
       "display:flex;align-items:center;justify-content:space-between;padding:14px 16px;background:#0f172a;border-bottom:1px solid #1e293b;";
-    header.innerHTML = `
-      <div>
-        <div style="font-weight:800;font-size:1rem;display:flex;align-items:center;gap:8px;">${faIconHtml("barcode")} ${this.label}</div>
-        ${
-          this.expected
-            ? `<div style="font-size:0.8rem;color:#94a3b8;margin-top:2px;">Förväntad kod: <strong style="color:#facc15;font-family:monospace;">${this.expected}</strong></div>`
-            : `<div style="font-size:0.8rem;color:#94a3b8;margin-top:2px;">Rikta kameran mot streckkoden</div>`
-        }
-      </div>
-    `;
+    const headerInfo = document.createElement("div");
+    const titleRow = document.createElement("div");
+    titleRow.style.cssText =
+      "font-weight:800;font-size:1rem;display:flex;align-items:center;gap:8px;";
+    titleRow.innerHTML = faIconHtml("barcode");
+    const labelSpan = document.createElement("span");
+    labelSpan.textContent = this.label;
+    titleRow.appendChild(labelSpan);
+
+    const subRow = document.createElement("div");
+    subRow.style.cssText = "font-size:0.8rem;color:#94a3b8;margin-top:2px;";
+    if (this.expected) {
+      subRow.append("Förväntad kod: ");
+      const strong = document.createElement("strong");
+      strong.style.cssText = "color:#facc15;font-family:monospace;";
+      strong.textContent = this.expected;
+      subRow.appendChild(strong);
+    } else {
+      subRow.textContent = "Rikta kameran mot streckkoden";
+    }
+    headerInfo.append(titleRow, subRow);
+    header.appendChild(headerInfo);
 
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
@@ -255,8 +256,18 @@ export class SubBarcodeScanner extends LitElement {
     this.overlayEl = overlay;
 
     try {
-      const qr = new Html5Qrcode(readerId, {
-        formatsToSupport: SCAN_FORMATS,
+      const { Html5Qrcode: QrClass, Html5QrcodeSupportedFormats: Fmt } = await import("html5-qrcode");
+      const qr = new QrClass(readerId, {
+        formatsToSupport: [
+          Fmt.EAN_13,
+          Fmt.EAN_8,
+          Fmt.CODE_128,
+          Fmt.CODE_39,
+          Fmt.UPC_A,
+          Fmt.UPC_E,
+          Fmt.QR_CODE,
+          Fmt.DATA_MATRIX,
+        ],
         verbose: false,
       });
       this.scanner = qr;

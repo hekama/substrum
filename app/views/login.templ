@@ -3,40 +3,14 @@ package views
 templ LoginPage(errMsg string, googleConfigured bool) {
 	<!DOCTYPE html>
 	<html lang="sv">
-		<head>
-			<meta charset="UTF-8"/>
-			<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-			<title>Logga in — Substrum</title>
-			<link rel="manifest" href="/manifest.json"/>
-			<meta name="theme-color" content="#0f172a"/>
-			<link rel="icon" type="image/svg+xml" href="/static/icons/icon.svg"/>
-			<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png"/>
-			<script>
-				(function () {
-					try {
-						var v = window.localStorage.getItem('substrum_theme');
-						var dark = v === 'dark' || (v !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-						document.documentElement.classList.toggle('dark', dark);
-						document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
-					} catch (_) {}
-				})();
-			</script>
-			<script src="https://cdn.tailwindcss.com"></script>
-			<script>
-				tailwind.config = { darkMode: 'class' };
-			</script>
-		</head>
+		@DocumentHead("Logga in", "minimal")
 		<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen flex items-center justify-center p-4">
 			<main class="w-full max-w-md">
 				<div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-lg p-7 sm:p-8 space-y-6">
 					<!-- Brand Mark & Heading -->
 					<div class="text-center space-y-2">
-						<div class="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-900 dark:bg-slate-800 border border-slate-800 dark:border-slate-700 shadow-sm">
-							<svg class="w-8 h-8 text-teal-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-								<rect x="6" y="4" width="12" height="17" rx="3"></rect>
-								<line x1="9" y1="2" x2="15" y2="2"></line>
-								<path d="M9.5 11.5c0-1 .9-1.8 2.5-1.8 1.5 0 2.4.6 2.5 1.5M9.5 14.2c.2 1 1.1 1.6 2.5 1.6 1.6 0 2.5-.7 2.5-1.7 0-1-.9-1.4-2.5-1.7-1.6-.3-2.5-.8-2.5-1.8"></path>
-							</svg>
+						<div class="mx-auto inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-50 dark:bg-white border border-slate-200 dark:border-slate-700 shadow-sm p-1.5">
+							<img src="/static/icons/logo.png" alt="Substrum" class="h-full w-auto object-contain"/>
 						</div>
 						<h1 class="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Substrum</h1>
 						<p class="text-sm text-slate-600 dark:text-slate-400">
@@ -44,19 +18,7 @@ templ LoginPage(errMsg string, googleConfigured bool) {
 						</p>
 					</div>
 					<!-- Error Message -->
-					if errMsg != "" {
-						<div
-							role="alert"
-							class="rounded-xl border border-red-200 dark:border-red-800/80 bg-red-50 dark:bg-red-950/60 px-4 py-3 text-sm text-red-800 dark:text-red-200 flex items-start gap-2.5"
-						>
-							<svg class="w-5 h-5 shrink-0 mt-0.5 text-red-600 dark:text-red-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-								<circle cx="12" cy="12" r="10"></circle>
-								<line x1="12" y1="8" x2="12" y2="12"></line>
-								<line x1="12" y1="16" x2="12.01" y2="16"></line>
-							</svg>
-							<span>{ errMsg }</span>
-						</div>
-					}
+					@AlertBanner("error", errMsg)
 					if !googleConfigured {
 						<div class="rounded-xl border border-amber-200 dark:border-amber-800/80 bg-amber-50 dark:bg-amber-950/50 px-4 py-3 text-xs text-amber-900 dark:text-amber-200">
 							Google OAuth är inte konfigurerat i denna miljö. Sätt <code class="font-mono font-semibold">GOOGLE_CLIENT_ID</code> och <code class="font-mono font-semibold">GOOGLE_CLIENT_SECRET</code> (eller <code class="font-mono font-semibold">DEV_AUTH_BYPASS=true</code> lokalt).

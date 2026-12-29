@@ -1,6 +1,8 @@
 package format
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +31,16 @@ func stockholmLocation() *time.Location {
 		stockholmLoc = loc
 	})
 	return stockholmLoc
+}
+
+// StockholmLocation returns the cached Europe/Stockholm timezone location.
+func StockholmLocation() *time.Location {
+	return stockholmLocation()
+}
+
+// StockholmNow returns the current time in Europe/Stockholm.
+func StockholmNow() time.Time {
+	return time.Now().In(stockholmLocation())
 }
 
 // FormatDate formats t as DD-MM-YYYY ("02-01-2006").
@@ -152,4 +164,64 @@ func FormatISOInput(t time.Time) string {
 		return ""
 	}
 	return t.Format(ISOInputLayout)
+}
+
+// ValOrDash returns "–" when v is blank, otherwise returns v as-is.
+func ValOrDash(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return "–"
+	}
+	return v
+}
+
+// FormatIntSV formats an integer with Swedish space thousand separators (e.g. 12500 -> "12 500").
+func FormatIntSV(n int) string {
+	s := strconv.Itoa(n)
+	if len(s) <= 3 {
+		return s
+	}
+	var out []byte
+	neg := false
+	if s[0] == '-' {
+		neg = true
+		s = s[1:]
+	}
+	rem := len(s) % 3
+	if rem > 0 {
+		out = append(out, s[:rem]...)
+	}
+	for i := rem; i < len(s); i += 3 {
+		if len(out) > 0 {
+			out = append(out, ' ')
+		}
+		out = append(out, s[i:i+3]...)
+	}
+	if neg {
+		return "-" + string(out)
+	}
+	return string(out)
+}
+
+// FormatSlashDate formats an ISO date prefix ("YYYY-MM-DD...") as "DD / MM / YYYY".
+func FormatSlashDate(iso string) string {
+	s := strings.TrimSpace(iso)
+	if len(s) >= 10 && s[4] == '-' && s[7] == '-' {
+		return fmt.Sprintf("%s / %s / %s", s[8:10], s[5:7], s[0:4])
+	}
+	return ValOrDash(s)
+}
+
+// TrimFloat formats f with up to decimals fractional digits, stripping trailing zeros and decimal point.
+func TrimFloat(f float64, decimals int) string {
+	return TrimNumericZeros(strconv.FormatFloat(f, 'f', decimals, 64))
+}
+
+// TrimNumericZeros strips trailing fractional zeros (and trailing dot) from a numeric string.
+func TrimNumericZeros(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || !strings.Contains(s, ".") {
+		return s
+	}
+	s = strings.TrimRight(s, "0")
+	return strings.TrimRight(s, ".")
 }

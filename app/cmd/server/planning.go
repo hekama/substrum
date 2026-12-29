@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -111,17 +110,7 @@ func registerPlanningRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.
 			return
 		}
 
-		if r.Header.Get("HX-Request") == "true" {
-			data, err := loadPlanningPageData(r.Context(), pool, line, weekKey, showCompleted, fmt.Sprintf("Order tillagd i %s-kön", line), "")
-			if err != nil {
-				http.Error(w, "Databasfel", http.StatusInternalServerError)
-				return
-			}
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_ = views.PlanningQueueColumn(data).Render(r.Context(), w)
-			return
-		}
-		http.Redirect(w, r, fmt.Sprintf("/planning?line=%s&week=%s&msg=%s", url.QueryEscape(line), url.QueryEscape(weekKey), url.QueryEscape("Order tillagd")), http.StatusSeeOther)
+		respondPlanningMutation(w, r, pool, line, weekKey, showCompleted, fmt.Sprintf("Order tillagd i %s-kön", line), "Order tillagd")
 	})
 
 	// HTMX edit modal for an existing order's quantity & comment
@@ -183,17 +172,8 @@ func registerPlanningRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.
 			weekKey = wk
 		}
 
-		if r.Header.Get("HX-Request") == "true" {
-			data, err := loadPlanningPageData(r.Context(), pool, line, weekKey, false, "Order uppdaterad", "")
-			if err != nil {
-				http.Error(w, "Databasfel", http.StatusInternalServerError)
-				return
-			}
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_ = views.PlanningQueueColumn(data).Render(r.Context(), w)
-			return
-		}
-		http.Redirect(w, r, fmt.Sprintf("/planning?line=%s&week=%s&msg=%s", url.QueryEscape(line), url.QueryEscape(weekKey), url.QueryEscape("Order uppdaterad")), http.StatusSeeOther)
+		showCompleted := r.PostForm.Get("completed") == "1"
+		respondPlanningMutation(w, r, pool, line, weekKey, showCompleted, "Order uppdaterad", "Order uppdaterad")
 	})
 
 	// Delete a planned order (protects Pågående / Klar / Utförd)
@@ -218,17 +198,8 @@ func registerPlanningRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.
 			weekKey = wk
 		}
 
-		if r.Header.Get("HX-Request") == "true" {
-			data, err := loadPlanningPageData(r.Context(), pool, line, weekKey, false, "Planerad order borttagen", "")
-			if err != nil {
-				http.Error(w, "Databasfel", http.StatusInternalServerError)
-				return
-			}
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_ = views.PlanningQueueColumn(data).Render(r.Context(), w)
-			return
-		}
-		http.Redirect(w, r, fmt.Sprintf("/planning?line=%s&week=%s&msg=%s", url.QueryEscape(line), url.QueryEscape(weekKey), url.QueryEscape("Planerad order borttagen")), http.StatusSeeOther)
+		showCompleted := r.PostForm.Get("completed") == "1"
+		respondPlanningMutation(w, r, pool, line, weekKey, showCompleted, "Planerad order borttagen", "Planerad order borttagen")
 	})
 
 	// Atomic drag-and-drop reorder endpoint (accepts JSON or form-encoded order_ids)
@@ -298,46 +269,22 @@ func registerPlanningRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.
 	})
 }
 
+func respondPlanningMutation(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, line, weekKey string, showCompleted bool, htmxFlash, redirectFlash string) {
+	if r.Header.Get("HX-Request") == "true" {
+		data, err := loadPlanningPageData(r.Context(), pool, line, weekKey, showCompleted, htmxFlash, "")
+		if err != nil {
+			http.Error(w, "Databasfel", http.StatusInternalServerError)
+			return
+		}
+		renderComponent(w, r, "planning queue column", views.PlanningQueueColumn(data))
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/planning?line=%s&week=%s&msg=%s", url.QueryEscape(line), url.QueryEscape(weekKey), url.QueryEscape(redirectFlash)), http.StatusSeeOther)
+}
+
 func makeOrdersEventsHandler(hub *events.Hub, heartbeat time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		flusher, ok := w.(http.Flusher)
-		if !ok {
-			http.Error(w, "SSE stöds inte", http.StatusInternalServerError)
-			return
-		}
-
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		w.Header().Set("X-Accel-Buffering", "no")
-
-		ch, unsubscribe := hub.SubscribeOrders()
-		defer unsubscribe()
-
-		if _, err := fmt.Fprint(w, ": connected\n\n"); err != nil {
-			return
-		}
-		flusher.Flush()
-
-		ticker := time.NewTicker(heartbeat)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-r.Context().Done():
-				return
-			case <-ch:
-				if _, err := fmt.Fprint(w, "event: orders-updated\ndata: refresh\n\n"); err != nil {
-					return
-				}
-				flusher.Flush()
-			case <-ticker.C:
-				if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
-					return
-				}
-				flusher.Flush()
-			}
-		}
+		serveSSETopic(w, r, "orders-updated", heartbeat, hub.SubscribeOrders)
 	}
 }
 
@@ -379,41 +326,41 @@ func loadPlanningPageData(ctx context.Context, pool *pgxpool.Pool, line, weekKey
 	py, pw := production.ShiftWeek(year, week, -1)
 	ny, nw := production.ShiftWeek(year, week, 1)
 
-	nowY, nowW := swedishNow().ISOWeek()
-	var opts []views.WeekOption
-	seenCur := false
-	for i := -2; i <= 8; i++ {
-		oy, ow := production.ShiftWeek(nowY, nowW, i)
-		k := production.FormatISOWeekKey(oy, ow)
-		if k == curKey {
-			seenCur = true
-		}
-		opts = append(opts, views.WeekOption{Key: k, Label: fmt.Sprintf("%d – Vecka %d", oy, ow)})
-	}
-	if !seenCur {
-		opts = append(opts, views.WeekOption{Key: curKey, Label: fmt.Sprintf("%d – Vecka %d", year, week)})
-		sort.Slice(opts, func(i, j int) bool { return opts[i].Key < opts[j].Key })
-	}
+	opts := buildWeekOptions(swedishNow(), year, week, -2, 8)
 
-	lineLabels := map[string]string{"B01": "Aluburk 1", "B02": "Aluburk 2", "P01": "PET 1"}
-	var tabs []views.PlanningLineTab
+	type lineCount struct {
+		queued    int
+		hasActive bool
+	}
+	countsByLine := map[string]lineCount{}
+	if tabRows, tErr := pool.Query(
+		ctx,
+		`SELECT
+			line,
+			COUNT(*) FILTER (WHERE lower(status) NOT IN ('klar', 'utförd', 'utford', 'raderad'))::int,
+			COALESCE(BOOL_OR(status = 'Pågående'), FALSE)
+		 FROM production_orders
+		 WHERE line = ANY($1) AND ((year = $2 AND week = $3) OR status = 'Pågående')
+		 GROUP BY line`,
+		production.ValidLines, year, week,
+	); tErr == nil {
+		defer tabRows.Close()
+		for tabRows.Next() {
+			var ln string
+			var lc lineCount
+			if tabRows.Scan(&ln, &lc.queued, &lc.hasActive) == nil {
+				countsByLine[ln] = lc
+			}
+		}
+	}
+	tabs := make([]views.PlanningLineTab, 0, len(production.ValidLines))
 	for _, ln := range production.ValidLines {
-		var qCnt int
-		var hasAct bool
-		_ = pool.QueryRow(
-			ctx,
-			`SELECT
-				COUNT(*) FILTER (WHERE lower(status) NOT IN ('klar', 'utförd', 'utford', 'raderad'))::int,
-				BOOL_OR(status = 'Pågående')
-			 FROM production_orders
-			 WHERE line = $1 AND ((year = $2 AND week = $3) OR status = 'Pågående')`,
-			ln, year, week,
-		).Scan(&qCnt, &hasAct)
+		lc := countsByLine[ln]
 		tabs = append(tabs, views.PlanningLineTab{
 			Line:        ln,
-			Label:       lineLabels[ln],
-			QueuedCount: qCnt,
-			HasActive:   hasAct,
+			Label:       production.LineLabel(ln),
+			QueuedCount: lc.queued,
+			HasActive:   lc.hasActive,
 		})
 	}
 
@@ -703,14 +650,6 @@ func reorderPlannedOrders(ctx context.Context, pool *pgxpool.Pool, line string, 
 	}
 	activeRows.Close()
 
-	seq := 1
-	for _, aid := range activeIDs {
-		if _, err := tx.Exec(ctx, `UPDATE production_orders SET sort_order = $2, updated_at = NOW() WHERE id = $1`, aid, seq); err != nil {
-			return err
-		}
-		seq++
-	}
-
 	// Fetch all currently planned orders on (line, year, week)
 	planRows, err := tx.Query(
 		ctx,
@@ -736,31 +675,38 @@ func reorderPlannedOrders(ctx context.Context, pool *pgxpool.Pool, line string, 
 	}
 	planRows.Close()
 
-	// Build final sequence: requested valid IDs first, then any remaining planned IDs
+	// Build final sequence: locked active orders first, then requested valid IDs, then any remaining planned IDs
 	seen := map[int64]bool{}
-	var finalSeq []int64
+	allIDs := make([]int64, 0, len(activeIDs)+len(existingOrder))
+	allIDs = append(allIDs, activeIDs...)
 	for _, id := range orderedIDs {
 		if validPlanned[id] && !seen[id] {
 			seen[id] = true
-			finalSeq = append(finalSeq, id)
+			allIDs = append(allIDs, id)
 		}
 	}
 	for _, id := range existingOrder {
 		if !seen[id] {
 			seen[id] = true
-			finalSeq = append(finalSeq, id)
+			allIDs = append(allIDs, id)
 		}
 	}
 
-	for _, id := range finalSeq {
+	if len(allIDs) > 0 {
+		orders := make([]int32, len(allIDs))
+		for i := range allIDs {
+			orders[i] = int32(i + 1)
+		}
 		if _, err := tx.Exec(
 			ctx,
-			`UPDATE production_orders SET sort_order = $2, updated_at = NOW() WHERE id = $1`,
-			id, seq,
+			`UPDATE production_orders po
+			 SET sort_order = v.ord, updated_at = NOW()
+			 FROM unnest($1::bigint[], $2::int[]) AS v(id, ord)
+			 WHERE po.id = v.id`,
+			allIDs, orders,
 		); err != nil {
-			return fmt.Errorf("update sort_order %d: %w", id, err)
+			return fmt.Errorf("batch update sort_order: %w", err)
 		}
-		seq++
 	}
 
 	return tx.Commit(ctx)

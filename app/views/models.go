@@ -1,11 +1,6 @@
 package views
 
 import (
-	"fmt"
-	"strconv"
-	"strings"
-
-	"substrum/internal/format"
 	"substrum/internal/production"
 )
 
@@ -24,6 +19,7 @@ type ShiftSummary struct {
 	Date      string
 	Status    string
 	Crew      production.ShiftCrew
+	Absences  []production.ShiftAbsence
 	Checklist production.ShiftChecklist
 	BrixCal   BrixCalibration
 	Comment   string
@@ -105,7 +101,6 @@ type BatchDetail struct {
 	PalletType            string
 	LidBatchNo            string
 	Comment               string
-	EmptiesPreset         string
 	EmptiesPallets        string
 	EmptiesLayers         string
 	EmptiesCansPerLayer   int
@@ -320,9 +315,14 @@ type BetweenBatchStopView struct {
 }
 
 type WorkspaceData struct {
-	SelectedLine         string
-	ActiveTab            string // "operator" or "history"
-	Lines                []LineBadge
+	SelectedLine           string
+	ActiveTab              string // "operator" or "history"
+	ScopeRestricted        bool
+	ScopeUnassigned        bool
+	ScopeBlockedOtherShift bool
+	AssignedShiftType      string
+	AssignedStationRole    string
+	Lines                  []LineBadge
 	DefaultShiftType     string
 	TodayDate            string
 	CurrentWeek          int
@@ -337,14 +337,14 @@ type WorkspaceData struct {
 	FinishedBatches      []FinishedBatchItem
 	TotalFinishedBatches int
 	QueuedOrders         []OrderRow
-	CompletedOrders      []OrderRow
-	ShiftBatches       []BatchDetail
+	ShiftBatches         []BatchDetail
 	ShiftStops         []StopRow
 	ShiftDeviations    []DeviationRow
 	ActiveStop         *StopRow
 	LineMachines       []MachineOption
 	StaffNames         []string
 	PlannedCrew        production.ShiftCrew
+	PlannedAbsences    []production.ShiftAbsence
 	PlannedTeamName    string
 	PlannedHasSchedule bool
 	TodayPlannedShifts []PlannedShiftPreview
@@ -364,17 +364,15 @@ type PlannedShiftPreview struct {
 }
 
 type StaffMemberRow struct {
-	ID                 int64
-	PersonalID         string
-	Name               string
-	Email              string
-	Phone              string
-	AppRole            string
-	ShiftTeam          string
-	DefaultStationRole string
-	Competencies       string
-	IsAdmin            bool
-	Active             bool
+	ID           int64
+	PersonalID   string
+	Name         string
+	Email        string
+	Phone        string
+	AppRole      string
+	Competencies []string
+	IsAdmin      bool
+	Active       bool
 }
 
 type TeamRow struct {
@@ -391,11 +389,24 @@ type WeekOption struct {
 }
 
 type ScheduleCellMember struct {
+	ID               int64
+	StaffID          int64
+	PersonalID       string
+	Name             string
+	StationRole      string
+	IsManualOverride bool
+}
+
+type RosterAbsenceRow struct {
 	ID          int64
+	WorkDate    string // YYYY-MM-DD
 	StaffID     int64
-	PersonalID  string
-	Name        string
-	StationRole string
+	StaffName   string
+	Line        string
+	ShiftType   string
+	ReasonCode  string
+	ReasonLabel string
+	Note        string
 }
 
 type ScheduleCell struct {
@@ -408,30 +419,35 @@ type ScheduleCell struct {
 	TeamColor  string
 	Notes      string
 	Members    []ScheduleCellMember
+	Absences   []RosterAbsenceRow
 }
 
 type StaffPlannerData struct {
-	ActiveTab    string // "schedule", "builder", or "directory"
-	WeekKey      string
-	PrevWeekKey  string
-	NextWeekKey  string
-	WeekOptions  []WeekOption
-	Days         []production.WeekDay
-	Teams        []TeamRow
-	Cells        map[string]ScheduleCell // key: "YYYY-MM-DD_LINE_SHIFT"
-	Staff        []StaffMemberRow
-	SearchQuery  string
-	StatusFilter string // "active", "inactive", "all"
-	Builder      *ScheduleCellModalData
-	TeamBuilders []TeamBuilderCard
-	Unassigned   []StaffMemberRow
-	FlashMessage string
-	WarningMsg   string
+	ActiveTab      string // "schedule", "templates", or "directory"
+	IsAdmin        bool
+	WeekKey        string
+	PrevWeekKey    string
+	NextWeekKey    string
+	WeekOptions    []WeekOption
+	Days           []production.WeekDay
+	Teams          []TeamRow
+	Cells          map[string]ScheduleCell // key: "YYYY-MM-DD_LINE_SHIFT"
+	WeekAbsences   []RosterAbsenceRow
+	AbsenceReasons []LookupOption
+	Staff          []StaffMemberRow
+	ActiveStaff    []StaffMemberRow
+	SearchQuery    string
+	StatusFilter   string // "active", "inactive", "all"
+	Builder        *ScheduleCellModalData
+	TeamBuilders   []TeamBuilderCard
+	Unassigned     []StaffMemberRow
+	FlashMessage   string
+	WarningMsg     string
 }
 
 type StaffOptionWithConflict struct {
 	Member      StaffMemberRow
-	Conflict    string // e.g. "B01 FM – Op2" if booked on another line/shift same date
+	Conflict    string // e.g. "B01 FM – Op2" or "Frånvarande: Sjuk"
 	SameShiftOp string // e.g. "Op2" if already in another slot of THIS shift
 }
 
@@ -448,22 +464,24 @@ type TeamSlotView struct {
 type TeamBuilderCard struct {
 	Team       TeamRow
 	Slots      []TeamSlotView
-	Unassigned []StaffMemberRow // team members without an OP role yet
+	Unassigned []StaffMemberRow
 }
 
 type ScheduleCellModalData struct {
-	WeekKey      string
-	Date         string
-	Line         string
-	ShiftType    string
-	Cell         ScheduleCell
-	Slots        []OpSlotView
-	Unassigned   []ScheduleCellMember // members in this shift without an OP position yet
-	Teams        []TeamRow
-	Available    []StaffOptionWithConflict
-	InlineTarget string // "#modal-root" (modal) or "#crew-builder-panel" (builder tab)
-	WarningMsg   string
-	SuccessMsg   string
+	WeekKey        string
+	Date           string
+	Line           string
+	ShiftType      string
+	Cell           ScheduleCell
+	Slots          []OpSlotView
+	Unassigned     []ScheduleCellMember
+	Teams          []TeamRow
+	Available      []StaffOptionWithConflict
+	AbsenceReasons []LookupOption
+	IsAdmin        bool
+	InlineTarget   string // "#modal-root"
+	WarningMsg     string
+	SuccessMsg     string
 }
 
 type TappningsRapportData struct {
@@ -539,175 +557,57 @@ type PlanningEditModalData struct {
 	Order   PlanningOrderCard
 }
 
-func batchStatusLabel(status string) string {
-	switch status {
-	case "active":
-		return "Pågående"
-	case "completed":
-		return "Slutförd"
-	case "archived":
-		return "Arkiverad"
-	default:
-		return status
-	}
+type VeckoprogramEntry struct {
+	OrderID          int64
+	Line             string
+	PlannedDateISO   string
+	ShiftCode        string // "FM" | "EM"
+	IsContinuation   bool
+	BancoArt         string
+	ArticleName      string
+	Amount           int
+	AmountKLabel     string // e.g. "80´" (empty when IsContinuation)
+	Status           string // "completed" | "active" | "planned"
+	ProgressPct      int
+	Produced         int
+	EstimatedMinutes int
 }
 
-func batchStatusClass(status string) string {
-	switch status {
-	case "active":
-		return "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300"
-	case "completed":
-		return "bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300"
-	default:
-		return "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
-	}
+type VeckoprogramDayRow struct {
+	WeekdayName       string // "Måndag" .. "Fredag"
+	DateISO           string // "2026-12-28"
+	DateFormatted     string // "28-12-2026"
+	IsFriday          bool
+	IsToday           bool
+	FMTimeRange       string // "06:00 - 14:30" (Mon-Thu), "06:00 - 12:00" (Fri)
+	EMTimeRange       string // "14:30 - 23:00" (Mon-Thu), "12:00 - 18:00" (Fri)
+	FMCapacityMinutes int
+	EMCapacityMinutes int
+	FMUsedMinutes     int
+	EMUsedMinutes     int
+	FMEntries         []VeckoprogramEntry
+	EMEntries         []VeckoprogramEntry
 }
 
-func valOrDash(v string) string {
-	if strings.TrimSpace(v) == "" {
-		return "–"
-	}
-	return v
-}
-
-func firstNonEmptyStr(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
-}
-
-func odometerStartStr(v *int64) string {
-	if v == nil {
-		return ""
-	}
-	return strconv.FormatInt(*v, 10)
-}
-
-func seamBadgeClass(seam string) string {
-	switch seam {
-	case "OK":
-		return "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300"
-	case "Ej OK", "EJ OK":
-		return "bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-300"
-	default:
-		return "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
-	}
-}
-
-func viewToggleClass(active bool) string {
-	if active {
-		return "rounded-md bg-white dark:bg-slate-700 px-3 py-1.5 text-sm font-semibold text-slate-900 dark:text-white shadow-sm"
-	}
-	return "rounded-md px-3 py-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
-}
-
-func formatIntSV(n int) string {
-	s := strconv.Itoa(n)
-	if len(s) <= 3 {
-		return s
-	}
-	var out []byte
-	neg := false
-	if s[0] == '-' {
-		neg = true
-		s = s[1:]
-	}
-	rem := len(s) % 3
-	if rem > 0 {
-		out = append(out, s[:rem]...)
-	}
-	for i := rem; i < len(s); i += 3 {
-		if len(out) > 0 {
-			out = append(out, ' ')
-		}
-		out = append(out, s[i:i+3]...)
-	}
-	if neg {
-		return "-" + string(out)
-	}
-	return string(out)
-}
-
-func formatDateStr(s string) string {
-	return format.FormatDateString(s)
-}
-
-func formatDateTimeStr(s string) string {
-	return format.FormatDateTimeString(s)
-}
-
-func formatSlashDate(iso string) string {
-	s := strings.TrimSpace(iso)
-	if len(s) >= 10 && s[4] == '-' && s[7] == '-' {
-		return fmt.Sprintf("%s / %s / %s", s[8:10], s[5:7], s[0:4])
-	}
-	return valOrDash(s)
-}
-
-func lineHeading(line string) string {
-	if line == "P01" {
-		return "Tappningsrapport P01 PET-linjen"
-	}
-	return fmt.Sprintf("Tappningsrapport %s Burklinjen", line)
-}
-
-func lineSettingStr(m map[string]any, key string) string {
-	if m == nil {
-		return "–"
-	}
-	v, ok := m[key]
-	if !ok || v == nil {
-		return "–"
-	}
-	s := strings.TrimSpace(fmt.Sprintf("%v", v))
-	if s == "" {
-		return "–"
-	}
-	return s
-}
-
-func batchCanDiscrepancies(b BatchDetail) (string, string) {
-	stopCount, _ := strconv.Atoi(strings.TrimSpace(b.StopCount))
-	if stopCount == 0 {
-		stopCount, _ = strconv.Atoi(strings.TrimSpace(b.ProducedUnits))
-	}
-	empPal, _ := strconv.Atoi(strings.TrimSpace(b.EmptiesPallets))
-	empLay, _ := strconv.Atoi(strings.TrimSpace(b.EmptiesLayers))
-	prodPal, _ := strconv.Atoi(strings.TrimSpace(b.ProductPallets))
-	prodDfps, _ := strconv.Atoi(strings.TrimSpace(b.ProductDfps))
-	dfpSize := b.BomSnapshot.DFPSize
-	dfpsPerPal := b.BomSnapshot.DFPsPerPallet
-	if dfpSize == 0 {
-		dfpSize = 24
-	}
-	return production.CalcCanDiscrepancies(
-		stopCount,
-		empPal,
-		empLay,
-		b.EmptiesCansPerLayer,
-		b.EmptiesLayersPerPal,
-		prodPal,
-		prodDfps,
-		dfpSize,
-		dfpsPerPal,
-	)
-}
-
-func progressPct(produced, total int) int {
-	if total <= 0 || produced <= 0 {
-		return 0
-	}
-	pct := (produced*100 + total/2) / total
-	if pct > 100 {
-		return 100
-	}
-	return pct
-}
-
-func parseIntSafe(s string) int {
-	v, _ := strconv.Atoi(strings.TrimSpace(s))
-	return v
+type VeckoprogramPageData struct {
+	SelectedLine    string
+	Lines           []string
+	Year            int
+	Week            int
+	WeekKey         string
+	PrevWeekKey     string
+	CurrentWeekKey  string
+	NextWeekKey     string
+	DateSpan        string
+	DocURL          string
+	LineSpeedUPM    float64
+	LineSpeedLabel  string
+	TotalOrders     int
+	TotalUnits      int
+	TotalHoursLabel string
+	Days            []VeckoprogramDayRow
+	OverflowEntries []VeckoprogramEntry
+	IsAdmin         bool
+	FlashMessage    string
+	ErrorMessage    string
 }

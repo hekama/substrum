@@ -236,6 +236,69 @@ func TestRequireAuthMiddleware(t *testing.T) {
 			t.Errorf("op1 access to /lager/fullgods = %d, want 403", opRec.Code)
 		}
 	})
+
+	t.Run("GET /veckoprogram is publicly readable while mutations require auth", func(t *testing.T) {
+		// Unauthenticated GET /veckoprogram and /documents/veckoprogram succeed with no user in context
+		for _, p := range []string{"/veckoprogram?week=2026-W53", "/documents/veckoprogram?week=2026-W53&line=B02"} {
+			gotUser = nil
+			req := httptest.NewRequest(http.MethodGet, p, nil)
+			rec := httptest.NewRecorder()
+			protected.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("unauthenticated GET %s = %d, want 200", p, rec.Code)
+			}
+			if gotUser != nil {
+				t.Fatalf("expected nil user for unauthenticated GET %s, got %+v", p, gotUser)
+			}
+		}
+
+		// Authenticated admin GET /veckoprogram attaches admin user to context
+		gotUser = nil
+		adminReq := httptest.NewRequest(http.MethodGet, "/veckoprogram", nil)
+		adminReq.AddCookie(&http.Cookie{Name: SessionCookieName, Value: validToken})
+		adminRec := httptest.NewRecorder()
+		protected.ServeHTTP(adminRec, adminReq)
+		if adminRec.Code != http.StatusOK {
+			t.Fatalf("admin GET /veckoprogram = %d, want 200", adminRec.Code)
+		}
+		if gotUser == nil || !gotUser.IsAdminUser() {
+			t.Fatalf("expected admin user in context on GET /veckoprogram, got %+v", gotUser)
+		}
+
+		// Warehouse user can also read GET /veckoprogram
+		wh := &User{ID: 91, Name: "Lagerläsare", Email: "lager2@13protein.com", Role: "warehouse", IsAdmin: false}
+		store.staffByEmail[wh.Email] = wh
+		whToken, _, _ := store.CreateSession(context.Background(), wh.ID, time.Hour)
+		gotUser = nil
+		whReq := httptest.NewRequest(http.MethodGet, "/veckoprogram", nil)
+		whReq.AddCookie(&http.Cookie{Name: SessionCookieName, Value: whToken})
+		whRec := httptest.NewRecorder()
+		protected.ServeHTTP(whRec, whReq)
+		if whRec.Code != http.StatusOK {
+			t.Fatalf("warehouse GET /veckoprogram = %d, want 200", whRec.Code)
+		}
+		if gotUser == nil || !gotUser.IsWarehouse() {
+			t.Fatalf("expected warehouse user in context on GET /veckoprogram, got %+v", gotUser)
+		}
+
+		// Unauthenticated POST /veckoprogram/settings is blocked
+		postReq := httptest.NewRequest(http.MethodPost, "/veckoprogram/settings", nil)
+		postReq.Header.Set("HX-Request", "true")
+		postRec := httptest.NewRecorder()
+		protected.ServeHTTP(postRec, postReq)
+		if postRec.Code != http.StatusUnauthorized {
+			t.Fatalf("unauthenticated HTMX POST /veckoprogram/settings = %d, want 401", postRec.Code)
+		}
+
+		// Warehouse POST /veckoprogram/settings is forbidden
+		whPost := httptest.NewRequest(http.MethodPost, "/veckoprogram/settings", nil)
+		whPost.AddCookie(&http.Cookie{Name: SessionCookieName, Value: whToken})
+		whPostRec := httptest.NewRecorder()
+		protected.ServeHTTP(whPostRec, whPost)
+		if whPostRec.Code != http.StatusForbidden {
+			t.Fatalf("warehouse POST /veckoprogram/settings = %d, want 403", whPostRec.Code)
+		}
+	})
 }
 
 func TestGoogleOAuthFlowAndLogout(t *testing.T) {

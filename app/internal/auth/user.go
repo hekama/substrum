@@ -39,10 +39,19 @@ func (u *User) IsAdminUser() bool {
 
 // IsWarehouse returns true for restricted warehouse/forklift accounts (non-admin).
 func (u *User) IsWarehouse() bool {
-	if u == nil || u.IsAdmin || u.Role == "admin" {
+	if u == nil || u.IsAdminUser() {
 		return false
 	}
 	return u.Role == "warehouse" || u.Role == "wh"
+}
+
+// IsShiftOperator returns true for non-admin shift operators (P01 and shift team members)
+// who are bound to their currently assigned line and shift in Schema (Personalplanering).
+func (u *User) IsShiftOperator() bool {
+	if u == nil || u.IsAdminUser() {
+		return false
+	}
+	return u.Role == "op1" || u.Role == "op2"
 }
 
 // CanAccessWarehouse returns true if the user may access /lager/fullgods (warehouse or admin).
@@ -50,7 +59,7 @@ func (u *User) CanAccessWarehouse() bool {
 	if u == nil {
 		return false
 	}
-	return u.IsAdmin || u.Role == "admin" || u.IsWarehouse()
+	return u.IsAdminUser() || u.IsWarehouse()
 }
 
 // DefaultHomePath returns the landing route after login.

@@ -8,55 +8,24 @@ templ TappningsRapportPage(data TappningsRapportData) {
 	@Layout("Tappningsrapport "+data.Shift.Line, "batches") {
 		<div class="space-y-4">
 			<!-- Top action toolbar above iframe -->
-			<div class="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-4 py-3 shadow-sm">
+			<div class="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 shadow-sm">
 				<div class="flex flex-wrap items-center gap-3">
 					<a href={ templ.SafeURL(fmt.Sprintf("/batches?line=%s", data.Shift.Line)) } class="text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white">
 						← Batchlogg ({ data.Shift.Line })
 					</a>
 					<span class="text-slate-300 dark:text-slate-700">|</span>
-					<span class="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 rounded-full px-2.5 py-0.5">
-						<span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
-						Realtidssynk
-					</span>
+					@RealtimeBadge()
 					<span class="text-xs font-mono text-slate-500 dark:text-slate-400">Skiftref: { data.Shift.ShiftRef }</span>
 				</div>
 				<div class="flex items-center gap-2">
-					<a
-						href={ templ.SafeURL(fmt.Sprintf("/documents/tapprapport/%d", data.Shift.ID)) }
-						target="_blank"
-						rel="noopener"
-						class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
-						title="Öppna fristående A4-dokument i ny flik"
-					>
-						<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-							<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-							<polyline points="15 3 21 3 21 9"></polyline>
-							<line x1="10" y1="14" x2="21" y2="3"></line>
-						</svg>
-						Öppna flik
-					</a>
-					<button
-						type="button"
-						onclick="const f = document.getElementById('doc-preview'); if (f && f.contentWindow) { f.contentWindow.focus(); f.contentWindow.print(); }"
-						class="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 px-3.5 py-2 text-sm font-medium text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white"
-					>
-						<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-							<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-							<rect x="6" y="14" width="12" height="8"></rect>
-						</svg>
-						Skriv ut / PDF
-					</button>
+					@ReportDocumentActions(fmt.Sprintf("/documents/tapprapport/%d", data.Shift.ID))
 				</div>
 			</div>
 			<!-- Standalone A4 Tappningsrapport Preview Iframe (layout-locked HTML/CSS, live-mirrored via SSE) -->
-			<div class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-200 dark:bg-slate-800 shadow-sm overflow-hidden">
-				<iframe
-					id="doc-preview"
-					src={ fmt.Sprintf("/documents/tapprapport/%d", data.Shift.ID) }
-					title={ fmt.Sprintf("%s — %s", lineHeading(data.Shift.Line), data.Shift.ShiftRef) }
-					class="block w-full h-[calc(100vh-12rem)] min-h-[760px] border-0 bg-slate-200"
-				></iframe>
-			</div>
+			@ReportPreviewFrame(
+				fmt.Sprintf("/documents/tapprapport/%d", data.Shift.ID),
+				fmt.Sprintf("%s — %s", lineHeading(data.Shift.Line), data.Shift.ShiftRef),
+			)
 		</div>
 	}
 }

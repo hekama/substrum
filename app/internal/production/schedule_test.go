@@ -64,14 +64,23 @@ func TestAlternateShiftType(t *testing.T) {
 
 func TestOpPositionsAndShiftLeader(t *testing.T) {
 	b02 := PositionsForLine("B02")
-	if len(b02) < 4 || !b02[0].IsShiftLeader || b02[0].Code != "P01" || b02[0].DisplayLabel != "Op1 (Skiftledare)" {
+	if len(b02) < 4 || !b02[0].IsShiftLeader || b02[0].Code != "p01" || b02[0].DisplayLabel != "Op1 (Skiftledare)" {
 		t.Fatalf("unexpected B02 positions: %+v", b02)
 	}
-	if !IsShiftLeaderRole("P01") || IsShiftLeaderRole("P02") {
-		t.Fatal("only P01/Op1 should be ShiftLeader")
+	if !IsShiftLeaderRole("p01") || !IsShiftLeaderRole("P01") || IsShiftLeaderRole("p02") {
+		t.Fatal("only p01/Op1 should be ShiftLeader")
+	}
+	if got := StationRoleShortOp("p02"); got != "Op2" {
+		t.Fatalf("StationRoleShortOp(p02) = %q, want Op2", got)
 	}
 	if got := StationRoleShortOp("P02"); got != "Op2" {
 		t.Fatalf("StationRoleShortOp(P02) = %q, want Op2", got)
+	}
+	if got, ok := NormalizeStationRole("Blandare"); !ok || got != "mixer" {
+		t.Fatalf("NormalizeStationRole(Blandare) = (%q, %v), want (mixer, true)", got, ok)
+	}
+	if got, ok := NormalizeStationRole("Truck"); !ok || got != "warehouse" {
+		t.Fatalf("NormalizeStationRole(Truck) = (%q, %v), want (warehouse, true)", got, ok)
 	}
 	crew := ShiftCrew{P01: "Anna Lind", P02: "Erik Holm"}
 	if got := crew.ShiftLeader(); got != "Anna Lind" {

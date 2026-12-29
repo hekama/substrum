@@ -18,12 +18,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"substrum/internal/auth"
 	"substrum/internal/gemini"
 )
 
-// GenericFieldExtractor extracts a single field from an uploaded image for the given extractType.
-type GenericFieldExtractor func(ctx context.Context, extractType, mimeType string, imageBytes []byte) (gemini.ExtractFieldResult, error)
+// GenericFieldExtractor extracts a single field from an uploaded image for the given extractType,
+// optionally comparing the printed product name against compareExpected.
+type GenericFieldExtractor func(ctx context.Context, extractType, mimeType string, imageBytes []byte, compareExpected string) (gemini.ExtractFieldResult, error)
 
 type extractConfig struct {
 	UploadDir string
@@ -45,10 +45,13 @@ func extractConfigFromEnv() extractConfig {
 }
 
 type extractAPIResponse struct {
-	Value      *string `json:"value"`
-	Confidence string  `json:"confidence"`
-	Notes      string  `json:"notes"`
-	ImageID    *int64  `json:"image_id,omitempty"`
+	Value       *string `json:"value"`
+	Confidence  string  `json:"confidence"`
+	Notes       string  `json:"notes"`
+	ProductName *string `json:"product_name,omitempty"`
+	MatchStatus string  `json:"match_status,omitempty"`
+	MatchNote   string  `json:"match_note,omitempty"`
+	ImageID     *int64  `json:"image_id,omitempty"`
 }
 
 func registerExtractRoutes(mux *http.ServeMux, pool *pgxpool.Pool, cfg extractConfig) {
@@ -64,13 +67,11 @@ func registerExtractRoutes(mux *http.ServeMux, pool *pgxpool.Pool, cfg extractCo
 
 	// Authenticated generic Gemini Vision extraction endpoint with optional traceability archiving
 	mux.HandleFunc("POST /api/extract", func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, gemini.MaxImageBytes+128*1024)
-		if err := r.ParseMultipartForm(gemini.MaxImageBytes); err != nil {
-			writeJSONError(w, http.StatusBadRequest, "Kunde inte läsa uppladdningen (max 10 MB).")
+		imgBytes, mimeType, err := readUploadedImage(w, r)
+		if err != nil {
+			status, msg := uploadErrorStatusAndMsg(err)
+			writeJSONError(w, status, msg)
 			return
-		}
-		if r.MultipartForm != nil {
-			defer func() { _ = r.MultipartForm.RemoveAll() }()
 		}
 
 		extractType := strings.ToLower(strings.TrimSpace(r.FormValue("extract_type")))
@@ -83,32 +84,6 @@ func registerExtractRoutes(mux *http.ServeMux, pool *pgxpool.Pool, cfg extractCo
 			return
 		}
 
-		file, header, err := r.FormFile("photo")
-		if err != nil {
-			file, header, err = r.FormFile("image")
-		}
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, "Ingen bild bifogades (fältet photo krävs).")
-			return
-		}
-		defer file.Close()
-
-		imgBytes, err := io.ReadAll(io.LimitReader(file, gemini.MaxImageBytes+1))
-		if err != nil || len(imgBytes) == 0 {
-			writeJSONError(w, http.StatusBadRequest, "Bilden var tom eller kunde inte läsas.")
-			return
-		}
-		if len(imgBytes) > gemini.MaxImageBytes {
-			writeJSONError(w, http.StatusRequestEntityTooLarge, "Bilden är för stor (max 10 MB).")
-			return
-		}
-
-		mimeType, err := gemini.ValidateImageMIME(imgBytes, header.Header.Get("Content-Type"))
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, "Endast JPEG, PNG eller WebP-bilder stöds.")
-			return
-		}
-
 		saveImage := parseBoolFlag(r.FormValue("save_image"))
 		var batchID *int64
 		if rawBID := strings.TrimSpace(r.FormValue("batch_id")); rawBID != "" {
@@ -117,10 +92,24 @@ func registerExtractRoutes(mux *http.ServeMux, pool *pgxpool.Pool, cfg extractCo
 				writeJSONError(w, http.StatusBadRequest, "Ogiltigt batch_id.")
 				return
 			}
+			scope, sErr := resolveOperatorScope(r.Context(), pool, cfg.Now())
+			if sErr != nil {
+				writeJSONError(w, http.StatusInternalServerError, "Databasfel vid behörighetskontroll.")
+				return
+			}
+			if allowed, aErr := scope.CanAccessBatch(r.Context(), pool, bid); aErr != nil {
+				writeJSONError(w, http.StatusInternalServerError, "Databasfel vid behörighetskontroll.")
+				return
+			} else if !allowed {
+				writeJSONError(w, http.StatusForbidden, forbiddenScopeMsg)
+				return
+			}
 			batchID = &bid
 		}
 
-		extracted, err := cfg.Extractor(r.Context(), extractType, mimeType, imgBytes)
+		compareExpected := strings.TrimSpace(r.FormValue("compare_expected"))
+
+		extracted, err := cfg.Extractor(r.Context(), extractType, mimeType, imgBytes, compareExpected)
 		if errors.Is(err, gemini.ErrNotConfigured) {
 			writeJSONError(w, http.StatusServiceUnavailable, "Gemini API är inte konfigurerad (GEMINI_API_KEY saknas).")
 			return
@@ -141,10 +130,7 @@ func registerExtractRoutes(mux *http.ServeMux, pool *pgxpool.Pool, cfg extractCo
 
 		var imageID *int64
 		if saveImage {
-			createdBy := ""
-			if u, ok := auth.UserFromContext(r.Context()); ok {
-				createdBy = strings.TrimSpace(u.Name)
-			}
+			createdBy := actorName(r, "")
 			id, archErr := archiveTraceabilityImage(r.Context(), pool, cfg.UploadDir, cfg.Now(), batchID, extractType, extracted.Value, mimeType, imgBytes, createdBy)
 			if archErr != nil {
 				log.Printf("archive traceability image (%s): %v", extractType, archErr)
@@ -156,10 +142,13 @@ func registerExtractRoutes(mux *http.ServeMux, pool *pgxpool.Pool, cfg extractCo
 
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(extractAPIResponse{
-			Value:      extracted.Value,
-			Confidence: extracted.Confidence,
-			Notes:      extracted.Notes,
-			ImageID:    imageID,
+			Value:       extracted.Value,
+			Confidence:  extracted.Confidence,
+			Notes:       extracted.Notes,
+			ProductName: extracted.ProductName,
+			MatchStatus: extracted.MatchStatus,
+			MatchNote:   extracted.MatchNote,
+			ImageID:     imageID,
 		})
 	})
 
@@ -171,12 +160,13 @@ func registerExtractRoutes(mux *http.ServeMux, pool *pgxpool.Pool, cfg extractCo
 			return
 		}
 
+		var imgBatchID *int64
 		var relPath, mimeType string
 		err = pool.QueryRow(
 			r.Context(),
-			`SELECT file_path, mime_type FROM traceability_images WHERE id = $1`,
+			`SELECT batch_id, file_path, mime_type FROM traceability_images WHERE id = $1`,
 			imageID,
-		).Scan(&relPath, &mimeType)
+		).Scan(&imgBatchID, &relPath, &mimeType)
 		if errors.Is(err, pgx.ErrNoRows) {
 			http.Error(w, "Bilden hittades inte", http.StatusNotFound)
 			return
@@ -184,6 +174,9 @@ func registerExtractRoutes(mux *http.ServeMux, pool *pgxpool.Pool, cfg extractCo
 		if err != nil {
 			log.Printf("query traceability image %d: %v", imageID, err)
 			http.Error(w, "Databasfel", http.StatusInternalServerError)
+			return
+		}
+		if imgBatchID != nil && !requireBatchAccess(w, r, pool, *imgBatchID) {
 			return
 		}
 
@@ -315,11 +308,6 @@ func mimeToFileExt(mimeType string) string {
 	default:
 		return ".jpg"
 	}
-}
-
-func parseBoolFlag(raw string) bool {
-	s := strings.ToLower(strings.TrimSpace(raw))
-	return s == "true" || s == "1" || s == "yes"
 }
 
 func generateUUIDv4() (string, error) {

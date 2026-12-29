@@ -4,12 +4,16 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"substrum/internal/format"
 )
 
 const (
+	DefaultLine        = "B02"
 	DefaultBBDays      = 546
 	LidChangeLeadCans  = 8000
 	BrixToleranceDown  = 0.4
@@ -33,7 +37,7 @@ var (
 	numRe   = regexp.MustCompile(`^(\d+(?:\.\d+)?)`)
 )
 
-// ShiftCrew mirrors the 6 production shift crew roles plus absent staff.
+// ShiftCrew mirrors the 6 production shift crew roles plus legacy free-text absent summary.
 type ShiftCrew struct {
 	P01       string `json:"p01"`
 	P02       string `json:"p02"`
@@ -42,6 +46,14 @@ type ShiftCrew struct {
 	Mixer     string `json:"mixer"`
 	Warehouse string `json:"warehouse"`
 	Absent    string `json:"absent,omitempty"`
+}
+
+// ShiftAbsence represents a structured absence entry frozen in shifts.data.absences.
+type ShiftAbsence struct {
+	StaffID int64  `json:"staff_id"`
+	Name    string `json:"name"`
+	Reason  string `json:"reason"`
+	Note    string `json:"note"`
 }
 
 // ShiftChecklist holds the 6 mandatory P01 shift startup checks.
@@ -80,7 +92,7 @@ func InheritStartupChecks(sc ShiftChecklist, operatorSign string) StartupChecks 
 	}
 }
 
-// BomSnapshot is the frozen article specification stored in batches.recept_bom_snapshot.
+// BomSnapshot is the frozen article specification stored in batches.article_snapshot.
 type BomSnapshot struct {
 	BancoArt        string         `json:"banco_art"`
 	CustomerArt     string         `json:"customer_art,omitempty"`
@@ -444,26 +456,61 @@ func CalcCanDiscrepancies(stopCount, empPallets, empLayers, cansPerLayer, layers
 }
 
 func formatTrimFloat(v float64) string {
-	s := strconv.FormatFloat(v, 'f', 2, 64)
-	s = strings.TrimRight(s, "0")
-	s = strings.TrimRight(s, ".")
-	return s
+	return format.TrimFloat(v, 2)
 }
 
 func IsValidLine(line string) bool {
-	for _, l := range ValidLines {
-		if l == line {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ValidLines, line)
 }
 
 func IsValidShift(s string) bool {
-	for _, v := range ValidShifts {
-		if v == s {
-			return true
-		}
+	return slices.Contains(ValidShifts, s)
+}
+
+// LineLabel returns the canonical Swedish display label for a production line.
+func LineLabel(line string) string {
+	switch line {
+	case "B01":
+		return "Aluburk 1"
+	case "B02":
+		return "Aluburk 2"
+	case "P01":
+		return "PET 1"
+	default:
+		return line
 	}
-	return false
+}
+
+// LineHeading returns the canonical Tappningsrapport heading for a production line.
+func LineHeading(line string) string {
+	if line == "P01" {
+		return "Tappningsrapport P01 PET-linjen"
+	}
+	return fmt.Sprintf("Tappningsrapport %s Burklinjen", line)
+}
+
+// BatchStatusLabel returns the canonical Swedish label for a batch status.
+func BatchStatusLabel(status string) string {
+	switch status {
+	case "active":
+		return "Pågående"
+	case "completed":
+		return "Slutförd"
+	case "archived":
+		return "Arkiverad"
+	default:
+		return status
+	}
+}
+
+// ProgressPct computes rounded percentage progress clamped to [0, 100].
+func ProgressPct(produced, total int) int {
+	if total <= 0 || produced <= 0 {
+		return 0
+	}
+	pct := (produced*100 + total/2) / total
+	if pct > 100 {
+		return 100
+	}
+	return pct
 }

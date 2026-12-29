@@ -3,9 +3,9 @@ package views
 import (
 	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 
+	"substrum/internal/format"
 	"substrum/internal/production"
 )
 
@@ -185,10 +185,7 @@ func optFloatStr(v *float64) string {
 	if v == nil {
 		return ""
 	}
-	s := strconv.FormatFloat(*v, 'f', 2, 64)
-	s = strings.TrimRight(s, "0")
-	s = strings.TrimRight(s, ".")
-	return s
+	return format.TrimFloat(*v, 2)
 }
 
 func bomItemTypeLabel(t string) string {
@@ -225,38 +222,6 @@ func articleTabURL(f ArticleFilter, tab string) string {
 		return "/"
 	}
 	return "/?" + v.Encode()
-}
-
-func articleSearchQueryURL(f ArticleFilter) string {
-	v := url.Values{}
-	if f.Tab != "" && f.Tab != "all" {
-		v.Set("tab", f.Tab)
-	}
-	if f.Query != "" {
-		v.Set("q", f.Query)
-	}
-	if f.ProductType != "" && f.ProductType != "ALL" {
-		v.Set("type", f.ProductType)
-	}
-	if f.Line != "" && f.Line != "ALL" {
-		v.Set("line", f.Line)
-	}
-	if f.Brand != "" && f.Brand != "ALL" {
-		v.Set("brand", f.Brand)
-	}
-	if f.Status != "" && f.Status != "ALL" {
-		v.Set("status", f.Status)
-	}
-	if f.ShowArchived {
-		v.Set("archived", "1")
-	}
-	if f.ViewMode == "table" {
-		v.Set("view", "table")
-	}
-	if len(v) == 0 {
-		return "/articles/search"
-	}
-	return "/articles/search?" + v.Encode()
 }
 
 func formatKAmount(amount int) string {

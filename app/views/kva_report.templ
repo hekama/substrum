@@ -81,16 +81,13 @@ templ BatchPage(batch BatchDetail, controls []ControlRow, staffNames []string, v
 	@Layout("Batch "+batch.BatchNumber, "batches") {
 		<div class="space-y-4 print:space-y-0">
 			<!-- Top action & view switcher bar (hidden when printing) -->
-			<div class="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-4 py-3 shadow-sm print:hidden">
+			<div class="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 shadow-sm print:hidden">
 				<div class="flex flex-wrap items-center gap-3">
 					<a href={ templ.SafeURL(fmt.Sprintf("/batches?line=%s", batch.Line)) } class="text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white">
 						← Batchlogg
 					</a>
 					<span class="text-slate-300 dark:text-slate-700">|</span>
-					<span class="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 rounded-full px-2.5 py-0.5">
-						<span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
-						Realtidssynk
-					</span>
+					@RealtimeBadge()
 					<button
 						type="button"
 						hx-get={ fmt.Sprintf("/batches/%d/bom", batch.ID) }
@@ -99,10 +96,7 @@ templ BatchPage(batch BatchDetail, controls []ControlRow, staffNames []string, v
 						class="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
 						title="Visa fryst BOM & Recept (markerar Produktblad OK)"
 					>
-						<svg class="w-4 h-4 text-sky-600 dark:text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-							<circle cx="12" cy="12" r="10"></circle>
-							<path d="M12 16v-4M12 8h.01"></path>
-						</svg>
+						@IconInfo("w-4 h-4 text-sky-600 dark:text-sky-400")
 						BOM &amp; Recept
 					</button>
 					if batch.ShiftID > 0 {
@@ -130,36 +124,12 @@ templ BatchPage(batch BatchDetail, controls []ControlRow, staffNames []string, v
 						</a>
 					</div>
 					if viewMode == "a4" {
-						<a
-							href={ templ.SafeURL(fmt.Sprintf("/documents/kvalitetskontroll/%d", batch.ID)) }
-							target="_blank"
-							rel="noopener"
-							class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
-							title="Öppna fristående A4-dokument i ny flik"
-						>
-							<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-								<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-								<polyline points="15 3 21 3 21 9"></polyline>
-								<line x1="10" y1="14" x2="21" y2="3"></line>
-							</svg>
-							Öppna flik
-						</a>
-						<button
-							type="button"
-							onclick="const f = document.getElementById('doc-preview'); if (f && f.contentWindow) { f.contentWindow.focus(); f.contentWindow.print(); }"
-							class="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 px-3.5 py-2 text-sm font-medium text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white"
-						>
-							<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-								<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-								<rect x="6" y="14" width="12" height="8"></rect>
-							</svg>
-							Skriv ut / PDF
-						</button>
+						@ReportDocumentActions(fmt.Sprintf("/documents/kvalitetskontroll/%d", batch.ID))
 					}
 				</div>
 			</div>
 			if viewMode == "a4" {
-				@BatchKvaView(batch, controls, staffNames)
+				@BatchKvaView(batch)
 			} else {
 				@BatchMobileView(batch, controls, staffNames)
 			}
@@ -205,71 +175,7 @@ templ BatchMobileView(batch BatchDetail, controls []ControlRow, staffNames []str
 				</span>
 			</div>
 			<!-- Operator-Facing Display Start Counter & Lid Batch Code -->
-			<div x-data="{ editStart: false, editLid: false }" class="rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs space-y-2">
-				<div>
-					<div class="flex items-center justify-between gap-2">
-						<span class="text-slate-600 dark:text-slate-300">
-							Starträkneverk:
-							<strong class="font-mono text-slate-900 dark:text-slate-100 ml-1">{ formatIntSV(int(batch.DisplayStartCount)) }</strong>
-						</span>
-						<button
-							type="button"
-							@click="editStart = !editStart"
-							class="font-semibold text-sky-700 dark:text-sky-400 hover:underline"
-							x-text="editStart ? 'Avbryt' : 'Ändra'"
-						></button>
-					</div>
-					<form x-show="editStart" x-cloak method="POST" action={ templ.SafeURL(fmt.Sprintf("/batches/%d/update", batch.ID)) } class="mt-2 flex items-center gap-2">
-						<input type="hidden" name="redirect" value={ fmt.Sprintf("/batches/%d?view=mobile", batch.ID) }/>
-						<input
-							name="display_start_count"
-							type="number"
-							min="0"
-							inputmode="numeric"
-							value={ fmt.Sprintf("%d", batch.DisplayStartCount) }
-							placeholder="0"
-							class="w-36 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-2 py-1 font-mono text-xs"
-						/>
-						<button type="submit" class="rounded bg-slate-900 dark:bg-slate-100 px-2.5 py-1 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
-							Spara startvärde
-						</button>
-					</form>
-				</div>
-				<div class="pt-2 border-t border-slate-200 dark:border-slate-700">
-					<div class="flex items-center justify-between gap-2">
-						<span class="text-slate-600 dark:text-slate-300">
-							Batchnr lock:
-							if batch.LidBatchNo != "" {
-								<strong class="font-mono text-slate-900 dark:text-slate-100 ml-1">{ batch.LidBatchNo }</strong>
-							} else {
-								<span class="italic text-slate-500 dark:text-slate-400 ml-1">Ej angivet</span>
-							}
-						</span>
-						<button
-							type="button"
-							@click="editLid = !editLid"
-							class="font-semibold text-sky-700 dark:text-sky-400 hover:underline"
-							x-text="editLid ? 'Avbryt' : 'Ändra / Fota'"
-						></button>
-					</div>
-					<form x-show="editLid" x-cloak method="POST" action={ templ.SafeURL(fmt.Sprintf("/batches/%d/update", batch.ID)) } class="mt-2 flex items-start gap-2">
-						<input type="hidden" name="redirect" value={ fmt.Sprintf("/batches/%d?view=mobile", batch.ID) }/>
-						<div class="flex-1 min-w-0">
-							<ui-gemini-input
-								name="lid_batch_no"
-								value={ batch.LidBatchNo }
-								placeholder="t.ex. Silver 261007L21"
-								extract-type="lid_batch"
-								save-image
-								batch-id={ fmt.Sprintf("%d", batch.ID) }
-							></ui-gemini-input>
-						</div>
-						<button type="submit" class="shrink-0 rounded-lg bg-slate-900 dark:bg-slate-100 px-3 py-2 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
-							Spara
-						</button>
-					</form>
-				</div>
-			</div>
+			@BatchInlineMetaEditors(batch, fmt.Sprintf("/batches/%d?view=mobile", batch.ID), true)
 			<div class="grid grid-cols-3 gap-2.5">
 				<div class="rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 text-center">
 					<div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Nom. Brix</div>
@@ -827,7 +733,7 @@ func metricCellClass(out bool) string {
 	return "bg-slate-50 text-slate-900 dark:bg-slate-800/60 dark:text-slate-100"
 }
 
-templ BatchKvaView(batch BatchDetail, controls []ControlRow, staffNames []string) {
+templ BatchKvaView(batch BatchDetail) {
 	<!-- Recipe & Line Settings Info Strip (outside printable A4 iframe) -->
 	<div class="bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-lg px-4 py-2.5 text-xs text-slate-700 dark:text-slate-300 flex flex-wrap items-center gap-x-5 gap-y-1">
 		<span class="font-semibold text-slate-900 dark:text-slate-100">Fryst recept &amp; inställningar ({ valOrDash(batch.Line) }):</span>
@@ -842,12 +748,8 @@ templ BatchKvaView(batch BatchDetail, controls []ControlRow, staffNames []string
 		}
 	</div>
 	<!-- Standalone A4 KVA-03-01 Document Preview Iframe (layout-locked HTML/CSS, live-mirrored via SSE) -->
-	<div class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-200 dark:bg-slate-800 shadow-sm overflow-hidden">
-		<iframe
-			id="doc-preview"
-			src={ fmt.Sprintf("/documents/kvalitetskontroll/%d", batch.ID) }
-			title={ fmt.Sprintf("KVA-03-01 Kontroll Tappning — Batch %s", batch.BatchNumber) }
-			class="block w-full h-[calc(100vh-15rem)] min-h-[720px] border-0 bg-slate-200"
-		></iframe>
-	</div>
+	@ReportPreviewFrame(
+		fmt.Sprintf("/documents/kvalitetskontroll/%d", batch.ID),
+		fmt.Sprintf("KVA-03-01 Kontroll Tappning — Batch %s", batch.BatchNumber),
+	)
 }

@@ -24,6 +24,8 @@ const (
 var (
 	ErrNotConfigured   = errors.New("GEMINI_API_KEY is not configured")
 	ErrUnsupportedMIME = errors.New("unsupported image MIME type")
+
+	defaultHTTPClient = &http.Client{Timeout: DefaultTimeout + 5*time.Second}
 )
 
 // PalletFlagData holds structured fields extracted by Gemini Vision from a
@@ -107,16 +109,17 @@ Extrahera följande fält så exakt som möjligt och returnera enbart giltig JSO
 - units_per_pallet: Totalt antal burkar/enheter per pall som heltal om tryckt. null om ej synligt.
 - notes: Kort svensk kommentar om något fält är suddigt, beskuret eller svårläst (tom sträng om allt syns tydligt).`
 
-// ExtractPalletFlag sends an in-memory image to Gemini generateContent and parses the structured JSON response.
-func (c *Client) ExtractPalletFlag(ctx context.Context, mimeType string, imageBytes []byte) (PalletFlagData, error) {
+// generateJSON executes a multimodal Gemini generateContent request with structured JSON output
+// and returns the raw response bytes.
+func (c *Client) generateJSON(ctx context.Context, prompt, mimeType string, imageBytes []byte, schemaProps map[string]any, requiredFields []string) ([]byte, error) {
 	if c == nil || strings.TrimSpace(c.APIKey) == "" {
-		return PalletFlagData{}, ErrNotConfigured
+		return nil, ErrNotConfigured
 	}
 	if !isAllowedImageMIME(strings.ToLower(strings.TrimSpace(mimeType))) {
-		return PalletFlagData{}, fmt.Errorf("%w: %s", ErrUnsupportedMIME, mimeType)
+		return nil, fmt.Errorf("%w: %s", ErrUnsupportedMIME, mimeType)
 	}
 	if len(imageBytes) == 0 || len(imageBytes) > MaxImageBytes {
-		return PalletFlagData{}, fmt.Errorf("ogiltig bildstorlek (%d bytes)", len(imageBytes))
+		return nil, fmt.Errorf("ogiltig bildstorlek (%d bytes)", len(imageBytes))
 	}
 
 	model := strings.TrimSpace(c.Model)
@@ -136,14 +139,14 @@ func (c *Client) ExtractPalletFlag(ctx context.Context, mimeType string, imageBy
 
 	httpClient := c.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: timeout + 5*time.Second}
+		httpClient = defaultHTTPClient
 	}
 
 	reqBody := map[string]any{
 		"contents": []map[string]any{
 			{
 				"parts": []map[string]any{
-					{"text": palletFlagPrompt},
+					{"text": prompt},
 					{
 						"inline_data": map[string]any{
 							"mime_type": mimeType,
@@ -157,55 +160,43 @@ func (c *Client) ExtractPalletFlag(ctx context.Context, mimeType string, imageBy
 			"temperature":      0,
 			"responseMimeType": "application/json",
 			"responseSchema": map[string]any{
-				"type": "OBJECT",
-				"properties": map[string]any{
-					"batch_number":     map[string]any{"type": "STRING", "nullable": true},
-					"article_number":   map[string]any{"type": "STRING", "nullable": true},
-					"product_name":     map[string]any{"type": "STRING", "nullable": true},
-					"best_before_date": map[string]any{"type": "STRING", "nullable": true},
-					"gtin":             map[string]any{"type": "STRING", "nullable": true},
-					"sscc":             map[string]any{"type": "STRING", "nullable": true},
-					"trays_per_pallet": map[string]any{"type": "INTEGER", "nullable": true},
-					"units_per_pallet": map[string]any{"type": "INTEGER", "nullable": true},
-					"notes":            map[string]any{"type": "STRING"},
-				},
-				"required": []string{"notes"},
+				"type":       "OBJECT",
+				"properties": schemaProps,
+				"required":   requiredFields,
 			},
 		},
 	}
 
 	rawReq, err := json.Marshal(reqBody)
 	if err != nil {
-		return PalletFlagData{}, fmt.Errorf("marshal gemini request: %w", err)
+		return nil, fmt.Errorf("marshal gemini request: %w", err)
 	}
 
 	endpoint := fmt.Sprintf(endpointFmt, model)
 	httpReq, err := http.NewRequestWithContext(callCtx, http.MethodPost, endpoint, bytes.NewReader(rawReq))
 	if err != nil {
-		return PalletFlagData{}, fmt.Errorf("build gemini request: %w", err)
+		return nil, fmt.Errorf("build gemini request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("x-goog-api-key", strings.TrimSpace(c.APIKey))
 
 	resp, err := httpClient.Do(httpReq)
 	if err != nil {
-		return PalletFlagData{}, fmt.Errorf("call gemini api: %w", err)
+		return nil, fmt.Errorf("call gemini api: %w", err)
 	}
 	defer resp.Body.Close()
 
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return PalletFlagData{}, fmt.Errorf("read gemini response: %w", err)
+		return nil, fmt.Errorf("read gemini response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return PalletFlagData{}, fmt.Errorf("gemini api status %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+		return nil, fmt.Errorf("gemini api status %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
 	}
-
-	return ParseGenerateContentResponse(respBytes)
+	return respBytes, nil
 }
 
-// ParseGenerateContentResponse extracts and parses the JSON text inside a Gemini generateContent API payload.
-func ParseGenerateContentResponse(respBytes []byte) (PalletFlagData, error) {
+func extractGenerateContentText(respBytes []byte) (string, error) {
 	var apiResp struct {
 		Candidates []struct {
 			Content struct {
@@ -216,18 +207,15 @@ func ParseGenerateContentResponse(respBytes []byte) (PalletFlagData, error) {
 		} `json:"candidates"`
 	}
 	if err := json.Unmarshal(respBytes, &apiResp); err != nil {
-		return PalletFlagData{}, fmt.Errorf("decode gemini envelope: %w", err)
+		return "", fmt.Errorf("decode gemini envelope: %w", err)
 	}
 	if len(apiResp.Candidates) == 0 || len(apiResp.Candidates[0].Content.Parts) == 0 {
-		return PalletFlagData{}, errors.New("tomt svar från Gemini")
+		return "", errors.New("tomt svar från Gemini")
 	}
-
-	rawText := apiResp.Candidates[0].Content.Parts[0].Text
-	return ParsePalletFlagJSON(rawText)
+	return apiResp.Candidates[0].Content.Parts[0].Text, nil
 }
 
-// ParsePalletFlagJSON parses and sanitizes the JSON string returned by Gemini for a pallet flag.
-func ParsePalletFlagJSON(raw string) (PalletFlagData, error) {
+func stripMarkdownCodeFence(raw string) string {
 	s := strings.TrimSpace(raw)
 	if strings.HasPrefix(s, "```") {
 		s = strings.TrimPrefix(s, "```json")
@@ -236,6 +224,41 @@ func ParsePalletFlagJSON(raw string) (PalletFlagData, error) {
 		s = strings.TrimSuffix(s, "```")
 		s = strings.TrimSpace(s)
 	}
+	return s
+}
+
+// ExtractPalletFlag sends an in-memory image to Gemini generateContent and parses the structured JSON response.
+func (c *Client) ExtractPalletFlag(ctx context.Context, mimeType string, imageBytes []byte) (PalletFlagData, error) {
+	schemaProps := map[string]any{
+		"batch_number":     map[string]any{"type": "STRING", "nullable": true},
+		"article_number":   map[string]any{"type": "STRING", "nullable": true},
+		"product_name":     map[string]any{"type": "STRING", "nullable": true},
+		"best_before_date": map[string]any{"type": "STRING", "nullable": true},
+		"gtin":             map[string]any{"type": "STRING", "nullable": true},
+		"sscc":             map[string]any{"type": "STRING", "nullable": true},
+		"trays_per_pallet": map[string]any{"type": "INTEGER", "nullable": true},
+		"units_per_pallet": map[string]any{"type": "INTEGER", "nullable": true},
+		"notes":            map[string]any{"type": "STRING"},
+	}
+	respBytes, err := c.generateJSON(ctx, palletFlagPrompt, mimeType, imageBytes, schemaProps, []string{"notes"})
+	if err != nil {
+		return PalletFlagData{}, err
+	}
+	return ParseGenerateContentResponse(respBytes)
+}
+
+// ParseGenerateContentResponse extracts and parses the JSON text inside a Gemini generateContent API payload.
+func ParseGenerateContentResponse(respBytes []byte) (PalletFlagData, error) {
+	rawText, err := extractGenerateContentText(respBytes)
+	if err != nil {
+		return PalletFlagData{}, err
+	}
+	return ParsePalletFlagJSON(rawText)
+}
+
+// ParsePalletFlagJSON parses and sanitizes the JSON string returned by Gemini for a pallet flag.
+func ParsePalletFlagJSON(raw string) (PalletFlagData, error) {
+	s := stripMarkdownCodeFence(raw)
 	if s == "" {
 		return PalletFlagData{}, errors.New("tomt JSON-svar från Gemini")
 	}

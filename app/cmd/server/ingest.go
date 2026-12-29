@@ -38,31 +38,25 @@ func registerIngestRoutes(mux *http.ServeMux, pool *pgxpool.Pool, broker *events
 	mux.HandleFunc("POST /api/ingest", makeIngestHandler(pool, strings.TrimSpace(ingestAPIKey)))
 	mux.HandleFunc("GET /events", makeMachineEventsSSEHandler(broker, 25*time.Second))
 
-	mux.HandleFunc("GET /live-test", func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("GET /live-test", auth.RequireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rows, err := queryLatestMachineEvents(r.Context(), pool, 20)
 		if err != nil {
 			log.Printf("query machine events: %v", err)
 			http.Error(w, "Databasfel vid hämtning av maskinhändelser", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := views.LiveTestPage(rows).Render(r.Context(), w); err != nil {
-			log.Printf("render live-test: %v", err)
-		}
-	})
+		renderComponent(w, r, "live-test", views.LiveTestPage(rows))
+	})))
 
-	mux.HandleFunc("GET /partials/machine-events", func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("GET /partials/machine-events", auth.RequireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rows, err := queryLatestMachineEvents(r.Context(), pool, 20)
 		if err != nil {
 			log.Printf("query machine events partial: %v", err)
 			http.Error(w, "Databasfel vid hämtning av maskinhändelser", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := views.MachineEventsTable(rows).Render(r.Context(), w); err != nil {
-			log.Printf("render machine events table: %v", err)
-		}
-	})
+		renderComponent(w, r, "machine events table", views.MachineEventsTable(rows))
+	})))
 
 	// Admin-only live machine debug partial for the Batchlogg header (backed directly by machine_events JSONB)
 	mux.Handle("GET /partials/admin/machine-debug", auth.RequireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,10 +66,7 @@ func registerIngestRoutes(mux *http.ServeMux, pool *pgxpool.Pool, broker *events
 			http.Error(w, "Databasfel vid hämtning av maskindata", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := views.AdminMachineDebugContent(dbg).Render(r.Context(), w); err != nil {
-			log.Printf("render machine debug: %v", err)
-		}
+		renderComponent(w, r, "machine debug", views.AdminMachineDebugContent(dbg))
 	})))
 }
 
@@ -144,53 +135,8 @@ func makeIngestHandler(pool *pgxpool.Pool, apiKey string) http.HandlerFunc {
 }
 
 func makeMachineEventsSSEHandler(broker *events.Broker, keepalive time.Duration) http.HandlerFunc {
-	if keepalive <= 0 {
-		keepalive = 25 * time.Second
-	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		flusher, ok := w.(http.Flusher)
-		if !ok {
-			http.Error(w, "SSE stöds inte av servern", http.StatusInternalServerError)
-			return
-		}
-
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		w.Header().Set("X-Accel-Buffering", "no")
-
-		ch, unsubscribe := broker.Subscribe()
-		defer unsubscribe()
-
-		if _, err := fmt.Fprint(w, ": connected\n\n"); err != nil {
-			return
-		}
-		flusher.Flush()
-
-		ticker := time.NewTicker(keepalive)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-r.Context().Done():
-				return
-			case msg := <-ch:
-				evName := strings.TrimSpace(msg.Event)
-				if evName == "" {
-					evName = events.EventMachineEvent
-				}
-				clean := strings.ReplaceAll(strings.ReplaceAll(msg.Data, "\r", ""), "\n", " ")
-				if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", evName, clean); err != nil {
-					return
-				}
-				flusher.Flush()
-			case <-ticker.C:
-				if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
-					return
-				}
-				flusher.Flush()
-			}
-		}
+		serveSSEMessages(w, r, events.EventMachineEvent, keepalive, broker.Subscribe)
 	}
 }
 
@@ -353,8 +299,34 @@ func GetLatestBrix(ctx context.Context, q dbQuerier, machineID string) (*float64
 	return &brix, nil
 }
 
-func writeJSONError(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+// GetLatestMachineMetrics fetches the latest numeric total_cans and brix readings
+// for machineID in a single SQL round-trip.
+func GetLatestMachineMetrics(ctx context.Context, q dbQuerier, machineID string) (totalCans *int64, brix *float64, err error) {
+	id := strings.TrimSpace(machineID)
+	if id == "" {
+		return nil, nil, nil
+	}
+	err = q.QueryRow(
+		ctx,
+		`SELECT
+			(SELECT (payload->>'total_cans')::double precision::bigint
+			 FROM machine_events
+			 WHERE machine_id = $1
+			   AND payload ? 'total_cans'
+			   AND jsonb_typeof(payload->'total_cans') = 'number'
+			 ORDER BY created_at DESC, id DESC
+			 LIMIT 1),
+			(SELECT (payload->>'brix')::double precision
+			 FROM machine_events
+			 WHERE machine_id = $1
+			   AND payload ? 'brix'
+			   AND jsonb_typeof(payload->'brix') = 'number'
+			 ORDER BY created_at DESC, id DESC
+			 LIMIT 1)`,
+		id,
+	).Scan(&totalCans, &brix)
+	if err != nil {
+		return nil, nil, fmt.Errorf("get latest machine metrics for %q: %w", id, err)
+	}
+	return totalCans, brix, nil
 }

@@ -222,9 +222,12 @@
 
     const remaining = [];
     let syncedCount = 0;
+    let authRequired = false;
 
     for (let i = 0; i < queue.length; i++) {
       const item = queue[i];
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? window.setTimeout(function () { controller.abort(); }, 15000) : null;
       try {
         const resp = await fetch(item.url, {
           method: item.method || 'POST',
@@ -234,27 +237,43 @@
           },
           body: item.body,
           credentials: 'same-origin',
+          signal: controller ? controller.signal : undefined,
         });
         if (resp.ok) {
           syncedCount++;
+        } else if (resp.status === 401 || resp.status === 403 || resp.status === 429) {
+          // Session expired / forbidden / rate-limited: never silently discard operator data.
+          authRequired = resp.status === 401 || resp.status === 403;
+          remaining.push(item);
+          for (let j = i + 1; j < queue.length; j++) {
+            remaining.push(queue[j]);
+          }
+          break;
         } else if (resp.status >= 400 && resp.status < 500) {
-          // Validation error on queued payload — drop to avoid blocking the queue forever.
+          // Permanent validation error on queued payload — drop to avoid blocking the queue forever.
           continue;
         } else {
           remaining.push(item);
         }
       } catch (_) {
-        // Still offline or transient drop — preserve item and everything after it.
+        // Still offline, timed out, or transient drop — preserve item and everything after it.
         remaining.push(item);
         for (let j = i + 1; j < queue.length; j++) {
           remaining.push(queue[j]);
         }
         break;
+      } finally {
+        if (timer) window.clearTimeout(timer);
       }
     }
 
     saveQueue(remaining);
     flushing = false;
+
+    if (authRequired) {
+      showNotice('Sessionen har gått ut — logga in igen för att synka sparade poster.');
+      return;
+    }
 
     if (syncedCount > 0 && remaining.length === 0) {
       const noun = syncedCount === 1 ? 'köad post synkroniserad.' : 'köade poster synkroniserade.';

@@ -284,7 +284,7 @@ func TestArticleViewsRender(t *testing.T) {
 
 // TestArticleCRUDAndFrozenBatchSnapshotDBIntegration verifies full PostgreSQL Article CRUD,
 // BOM items, change_log diffing, NiceLabel CSV export, and guarantees that editing an article
-// NEVER mutates an existing batch's frozen recept_bom_snapshot while new batches pick up updates.
+// NEVER mutates an existing batch's frozen article_snapshot while new batches pick up updates.
 func TestArticleCRUDAndFrozenBatchSnapshotDBIntegration(t *testing.T) {
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
@@ -363,8 +363,8 @@ func TestArticleCRUDAndFrozenBatchSnapshotDBIntegration(t *testing.T) {
 	var batchID int64
 	err = pool.QueryRow(
 		ctx,
-		`INSERT INTO batches (batch_number, article_id, line, status, best_before, article_snapshot, recept_bom_snapshot)
-		 VALUES ($1, $2, 'B02', 'completed', $3::date, $4::jsonb, $4::jsonb)
+		`INSERT INTO batches (batch_number, article_id, line, status, best_before, article_snapshot)
+		 VALUES ($1, $2, 'B02', 'completed', $3::date, $4::jsonb)
 		 RETURNING id`,
 		batchNo1, artID, production.CalculateBBF(now, snapV1.BBDays), string(snapV1JSON),
 	).Scan(&batchID)

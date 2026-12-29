@@ -263,14 +263,27 @@ func TestOdometerStartSnapshotAndTimkontrollDBIntegration(t *testing.T) {
 		t.Fatalf("unexpected /odometer response: %+v", odoResp)
 	}
 
-	// Step 6: Edit start_count offset (late batch start correction) via POST /batches/{id}/update
-	updForm := url.Values{"start_count": {"11000"}}
+	// Step 6: Edit display_start_count via POST /batches/{id}/update — must update display_start_count
+	// and NEVER overwrite raw hardware odometer batches.start_count (10000).
+	updForm := url.Values{"display_start_count": {"1000"}}
 	updReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/batches/%d/update", batchID), strings.NewReader(updForm.Encode()))
 	updReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	updRec := httptest.NewRecorder()
 	mux.ServeHTTP(updRec, updReq)
 	if updRec.Code != http.StatusNoContent {
-		t.Fatalf("POST /update start_count = %d, want 204", updRec.Code)
+		t.Fatalf("POST /update display_start_count = %d, want 204", updRec.Code)
+	}
+
+	var rawStartAfter *int64
+	var dispStartAfter int64
+	if err := pool.QueryRow(ctx, `SELECT start_count, display_start_count FROM batches WHERE id = $1`, batchID).Scan(&rawStartAfter, &dispStartAfter); err != nil {
+		t.Fatalf("query start_count/display_start_count: %v", err)
+	}
+	if rawStartAfter == nil || *rawStartAfter != 10000 {
+		t.Fatalf("raw batches.start_count was mutated to %v, want 10000", rawStartAfter)
+	}
+	if dispStartAfter != 1000 {
+		t.Fatalf("batches.display_start_count = %d, want 1000", dispStartAfter)
 	}
 
 	odoReq2 := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/batches/%d/odometer", batchID), nil)
@@ -280,8 +293,8 @@ func TestOdometerStartSnapshotAndTimkontrollDBIntegration(t *testing.T) {
 		Produced string `json:"produced"`
 	}
 	_ = json.NewDecoder(odoRec2.Body).Decode(&odoResp2)
-	if odoResp2.Produced != "4000" {
-		t.Fatalf("after updating start_count to 11000, produced = %q, want 4000", odoResp2.Produced)
+	if odoResp2.Produced != "6000" {
+		t.Fatalf("after updating display_start_count to 1000, produced = %q, want 6000", odoResp2.Produced)
 	}
 
 	// Step 7: Counter reset (total_cans < start_count) leaves pre-fill blank with hint
@@ -817,7 +830,7 @@ func TestCounterResetWarningAndAdminSyncOdometerDBIntegration(t *testing.T) {
 	}
 
 	adminCtx := auth.WithUser(ctx, &auth.User{ID: 1, Name: "Admin", Role: "admin", IsAdmin: true})
-	opCtx := auth.WithUser(ctx, &auth.User{ID: 2, Name: "Operator", Role: "op1", IsAdmin: false})
+	opCtx := auth.WithUser(ctx, &auth.User{ID: 2, Name: "QA Viewer", Role: "qa", IsAdmin: false})
 
 	// 1. Start batch at 60000 with Order_Amount 50000, log 4000 cans in a QC row, then simulate counter reset to 15000
 	postTotalCans(60000)

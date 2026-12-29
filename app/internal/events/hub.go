@@ -3,14 +3,9 @@ package events
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"log"
 	"strconv"
 	"strings"
 	"sync"
-	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -23,21 +18,17 @@ const (
 
 // Hub fans out batch, shift, schedule, article, and order queue update notifications to active SSE subscribers.
 type Hub struct {
-	mu           sync.RWMutex
-	subs         map[int64]map[chan struct{}]struct{}
-	shiftSubs    map[int64]map[chan struct{}]struct{}
-	scheduleSubs map[chan struct{}]struct{}
-	articleSubs  map[chan struct{}]struct{}
-	ordersSubs   map[chan struct{}]struct{}
+	mu        sync.RWMutex
+	subs      map[int64]map[chan struct{}]struct{}
+	shiftSubs map[int64]map[chan struct{}]struct{}
+	topics    map[string]map[chan struct{}]struct{}
 }
 
 func NewHub() *Hub {
 	return &Hub{
-		subs:         make(map[int64]map[chan struct{}]struct{}),
-		shiftSubs:    make(map[int64]map[chan struct{}]struct{}),
-		scheduleSubs: make(map[chan struct{}]struct{}),
-		articleSubs:  make(map[chan struct{}]struct{}),
-		ordersSubs:   make(map[chan struct{}]struct{}),
+		subs:      make(map[int64]map[chan struct{}]struct{}),
+		shiftSubs: make(map[int64]map[chan struct{}]struct{}),
+		topics:    make(map[string]map[chan struct{}]struct{}),
 	}
 }
 
@@ -54,89 +45,62 @@ func (h *Hub) SubscribeShift(shiftID int64) (<-chan struct{}, func()) {
 
 // SubscribeSchedule registers a listener for Personalplanering / staff schedule updates.
 func (h *Hub) SubscribeSchedule() (<-chan struct{}, func()) {
-	ch := make(chan struct{}, 1)
-	h.mu.Lock()
-	h.scheduleSubs[ch] = struct{}{}
-	h.mu.Unlock()
-
-	return ch, func() {
-		h.mu.Lock()
-		delete(h.scheduleSubs, ch)
-		h.mu.Unlock()
-	}
+	return h.subscribeTopic(ChannelScheduleUpdated)
 }
 
 // PublishSchedule notifies all active schedule subscribers without blocking.
-func (h *Hub) PublishSchedule() {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for ch := range h.scheduleSubs {
-		select {
-		case ch <- struct{}{}:
-		default:
-		}
-	}
-}
+func (h *Hub) PublishSchedule() { h.publishTopic(ChannelScheduleUpdated) }
 
 // ScheduleSubscriberCount returns the number of active schedule subscribers.
-func (h *Hub) ScheduleSubscriberCount() int {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return len(h.scheduleSubs)
-}
+func (h *Hub) ScheduleSubscriberCount() int { return h.topicCount(ChannelScheduleUpdated) }
 
 // SubscribeArticle registers a listener for Artiklar updates.
 func (h *Hub) SubscribeArticle() (<-chan struct{}, func()) {
-	ch := make(chan struct{}, 1)
-	h.mu.Lock()
-	h.articleSubs[ch] = struct{}{}
-	h.mu.Unlock()
-
-	return ch, func() {
-		h.mu.Lock()
-		delete(h.articleSubs, ch)
-		h.mu.Unlock()
-	}
+	return h.subscribeTopic(ChannelArticleUpdated)
 }
 
 // PublishArticle notifies all active article subscribers without blocking.
-func (h *Hub) PublishArticle() {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for ch := range h.articleSubs {
-		select {
-		case ch <- struct{}{}:
-		default:
-		}
-	}
-}
+func (h *Hub) PublishArticle() { h.publishTopic(ChannelArticleUpdated) }
 
 // ArticleSubscriberCount returns the number of active article subscribers.
-func (h *Hub) ArticleSubscriberCount() int {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return len(h.articleSubs)
-}
+func (h *Hub) ArticleSubscriberCount() int { return h.topicCount(ChannelArticleUpdated) }
 
 // SubscribeOrders registers a listener for production order queue updates.
 func (h *Hub) SubscribeOrders() (<-chan struct{}, func()) {
+	return h.subscribeTopic(ChannelOrdersUpdated)
+}
+
+// PublishOrders notifies all active production order subscribers without blocking.
+func (h *Hub) PublishOrders() { h.publishTopic(ChannelOrdersUpdated) }
+
+// OrdersSubscriberCount returns the number of active production order subscribers.
+func (h *Hub) OrdersSubscriberCount() int { return h.topicCount(ChannelOrdersUpdated) }
+
+func (h *Hub) subscribeTopic(topic string) (<-chan struct{}, func()) {
 	ch := make(chan struct{}, 1)
 	h.mu.Lock()
-	h.ordersSubs[ch] = struct{}{}
+	if h.topics[topic] == nil {
+		h.topics[topic] = make(map[chan struct{}]struct{})
+	}
+	h.topics[topic][ch] = struct{}{}
 	h.mu.Unlock()
 
 	return ch, func() {
 		h.mu.Lock()
-		delete(h.ordersSubs, ch)
+		if set, ok := h.topics[topic]; ok {
+			delete(set, ch)
+			if len(set) == 0 {
+				delete(h.topics, topic)
+			}
+		}
 		h.mu.Unlock()
 	}
 }
 
-// PublishOrders notifies all active production order subscribers without blocking.
-func (h *Hub) PublishOrders() {
+func (h *Hub) publishTopic(topic string) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	for ch := range h.ordersSubs {
+	for ch := range h.topics[topic] {
 		select {
 		case ch <- struct{}{}:
 		default:
@@ -144,11 +108,10 @@ func (h *Hub) PublishOrders() {
 	}
 }
 
-// OrdersSubscriberCount returns the number of active production order subscribers.
-func (h *Hub) OrdersSubscriberCount() int {
+func (h *Hub) topicCount(topic string) int {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return len(h.ordersSubs)
+	return len(h.topics[topic])
 }
 
 func (h *Hub) subscribeMap(m map[int64]map[chan struct{}]struct{}, id int64) (<-chan struct{}, func()) {
@@ -161,7 +124,7 @@ func (h *Hub) subscribeMap(m map[int64]map[chan struct{}]struct{}, id int64) (<-
 	m[id][ch] = struct{}{}
 	h.mu.Unlock()
 
-	unsubscribe := func() {
+	return ch, func() {
 		h.mu.Lock()
 		if set, ok := m[id]; ok {
 			delete(set, ch)
@@ -171,24 +134,17 @@ func (h *Hub) subscribeMap(m map[int64]map[chan struct{}]struct{}, id int64) (<-
 		}
 		h.mu.Unlock()
 	}
-
-	return ch, unsubscribe
 }
 
 // Publish notifies all active subscribers for batchID without blocking.
-func (h *Hub) Publish(batchID int64) {
-	h.publishMap(h.subs, batchID)
-}
+func (h *Hub) Publish(batchID int64) { h.publishMap(h.subs, batchID) }
 
 // PublishShift notifies all active subscribers for shiftID without blocking.
-func (h *Hub) PublishShift(shiftID int64) {
-	h.publishMap(h.shiftSubs, shiftID)
-}
+func (h *Hub) PublishShift(shiftID int64) { h.publishMap(h.shiftSubs, shiftID) }
 
 func (h *Hub) publishMap(m map[int64]map[chan struct{}]struct{}, id int64) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-
 	for ch := range m[id] {
 		select {
 		case ch <- struct{}{}:
@@ -257,81 +213,9 @@ func parsePositiveID(payload, jsonKey string) (int64, bool) {
 	return 0, false
 }
 
-// StartPostgresListener opens a single dedicated pgx connection running
-// LISTEN batch_updated and LISTEN shift_updated and dispatches notifications.
+// StartPostgresListener opens a dedicated pgx connection running LISTEN on all Hub channels.
 func (h *Hub) StartPostgresListener(ctx context.Context, databaseURL string) error {
-	conn, err := connectAndListen(ctx, databaseURL)
-	if err != nil {
-		return err
-	}
-	log.Printf("Listening on PostgreSQL channels %q, %q, %q, %q and %q", ChannelBatchUpdated, ChannelShiftUpdated, ChannelScheduleUpdated, ChannelArticleUpdated, ChannelOrdersUpdated)
-
-	go h.listenLoop(ctx, databaseURL, conn)
-	return nil
-}
-
-func connectAndListen(ctx context.Context, databaseURL string) (*pgx.Conn, error) {
-	conn, err := pgx.Connect(ctx, databaseURL)
-	if err != nil {
-		return nil, fmt.Errorf("connect listener to PostgreSQL: %w", err)
-	}
-	for _, ch := range []string{ChannelBatchUpdated, ChannelShiftUpdated, ChannelScheduleUpdated, ChannelArticleUpdated, ChannelOrdersUpdated} {
-		if _, err := conn.Exec(ctx, "LISTEN "+ch); err != nil {
-			_ = conn.Close(ctx)
-			return nil, fmt.Errorf("LISTEN %s: %w", ch, err)
-		}
-	}
-	return conn, nil
-}
-
-func (h *Hub) listenLoop(ctx context.Context, databaseURL string, conn *pgx.Conn) {
-	defer func() {
-		if conn != nil {
-			closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = conn.Close(closeCtx)
-			cancel()
-		}
-	}()
-
-	for {
-		if conn == nil {
-			var err error
-			conn, err = connectAndListen(ctx, databaseURL)
-			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				log.Printf("PostgreSQL listener reconnect failed: %v (retrying in 2s)", err)
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(2 * time.Second):
-					continue
-				}
-			}
-			log.Printf("Reconnected PostgreSQL listener on channels %q and %q", ChannelBatchUpdated, ChannelShiftUpdated)
-		}
-
-		notif, err := conn.WaitForNotification(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			log.Printf("PostgreSQL listener error: %v", err)
-			closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = conn.Close(closeCtx)
-			cancel()
-			conn = nil
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(2 * time.Second):
-				continue
-			}
-		}
-
-		h.Dispatch(notif.Channel, notif.Payload)
-	}
+	return startPostgresListener(ctx, databaseURL, AllHubChannels, h.Dispatch)
 }
 
 // Dispatch routes a PostgreSQL notification channel + payload to matching subscribers.
@@ -340,9 +224,6 @@ func (h *Hub) Dispatch(channel, payload string) {
 	case ChannelBatchUpdated:
 		if batchID, ok := ParseBatchID(payload); ok {
 			h.Publish(batchID)
-		}
-		if shiftID, ok := ParseShiftID(payload); ok && strings.HasPrefix(strings.TrimSpace(payload), "{") {
-			h.PublishShift(shiftID)
 		}
 	case ChannelShiftUpdated:
 		if shiftID, ok := ParseShiftID(payload); ok {

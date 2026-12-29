@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -14,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"substrum/internal/auth"
 	"substrum/internal/gemini"
 	"substrum/views"
 )
@@ -54,58 +52,21 @@ func registerLagerRoutes(mux *http.ServeMux, pool *pgxpool.Pool, cfg lagerConfig
 
 	// Step 1: Mobile-first /lager/fullgods entry view
 	mux.HandleFunc("GET /lager/fullgods", func(w http.ResponseWriter, r *http.Request) {
-		userName := ""
-		if u, ok := auth.UserFromContext(r.Context()); ok {
-			userName = u.Name
-		}
+		userName := actorName(r, "")
 		options, err := listRecentBatchesForLager(r.Context(), pool, 25)
 		if err != nil {
 			log.Printf("lager list recent batches: %v", err)
 			options = nil
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := views.LagerFullgodsPage(userName, geminiConfigured, options).Render(r.Context(), w); err != nil {
-			log.Printf("render lager fullgods page: %v", err)
-		}
+		renderComponent(w, r, "lager fullgods page", views.LagerFullgodsPage(userName, geminiConfigured, options))
 	})
 
 	// Step 1 -> Step 2 & 3: Upload pallet flag photo -> Gemini extraction -> match & verify
 	mux.HandleFunc("POST /lager/fullgods/scan", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-
-		r.Body = http.MaxBytesReader(w, r.Body, gemini.MaxImageBytes+64*1024)
-		if err := r.ParseMultipartForm(gemini.MaxImageBytes); err != nil {
-			_ = views.LagerBatchNotFound("", "Kunde inte läsa bilden (kontrollera att filen är under 10 MB).").Render(r.Context(), w)
-			return
-		}
-		if r.MultipartForm != nil {
-			defer func() { _ = r.MultipartForm.RemoveAll() }()
-		}
-
-		// Accept canonical "photo" field and backwards-compatible "image" field
-		file, header, err := r.FormFile("photo")
+		imgBytes, mimeType, err := readUploadedImage(w, r)
 		if err != nil {
-			file, header, err = r.FormFile("image")
-		}
-		if err != nil {
-			_ = views.LagerBatchNotFound("", "Ingen bild skickades. Ta en bild på pallflaggan eller välj batch manuellt.").Render(r.Context(), w)
-			return
-		}
-		defer file.Close()
-
-		imgBytes, err := io.ReadAll(io.LimitReader(file, gemini.MaxImageBytes+1))
-		if err != nil || len(imgBytes) == 0 {
-			_ = views.LagerBatchNotFound("", "Bilden var tom eller kunde inte läsas.").Render(r.Context(), w)
-			return
-		}
-		if len(imgBytes) > gemini.MaxImageBytes {
-			_ = views.LagerBatchNotFound("", "Bilden är för stor (max 10 MB).").Render(r.Context(), w)
-			return
-		}
-
-		mimeType, err := gemini.ValidateImageMIME(imgBytes, header.Header.Get("Content-Type"))
-		if err != nil {
-			_ = views.LagerBatchNotFound("", "Endast JPEG, PNG eller WebP-bilder stöds.").Render(r.Context(), w)
+			_, msg := uploadErrorStatusAndMsg(err)
+			renderComponent(w, r, "lager scan upload error", views.LagerBatchNotFound("", msg))
 			return
 		}
 
@@ -256,10 +217,7 @@ func registerLagerRoutes(mux *http.ServeMux, pool *pgxpool.Pool, cfg lagerConfig
 			extractedRaw = []byte(raw)
 		}
 
-		verifiedBy := "Lager"
-		if u, ok := auth.UserFromContext(r.Context()); ok && strings.TrimSpace(u.Name) != "" {
-			verifiedBy = u.Name
-		}
+		verifiedBy := actorName(r, "Lager")
 
 		verifiedAt, err := savePalletFlagVerification(r.Context(), pool, batchID, verifiedBy, extractedRaw)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -272,7 +230,7 @@ func registerLagerRoutes(mux *http.ServeMux, pool *pgxpool.Pool, cfg lagerConfig
 			return
 		}
 
-		_ = views.LagerVerifiedBadge(verifiedAt, verifiedBy).Render(r.Context(), w)
+		renderComponent(w, r, "lager verified badge", views.LagerVerifiedBadge(verifiedAt, verifiedBy))
 	})
 
 	// Step 3 action: Report finished goods (full_pallets + surplus_trays) for a batch
@@ -318,10 +276,7 @@ func registerLagerRoutes(mux *http.ServeMux, pool *pgxpool.Pool, cfg lagerConfig
 			return
 		}
 
-		updatedBy := "Lager"
-		if u, ok := auth.UserFromContext(r.Context()); ok && strings.TrimSpace(u.Name) != "" {
-			updatedBy = u.Name
-		}
+		updatedBy := actorName(r, "Lager")
 
 		saved, err := saveWarehouseFullgods(r.Context(), pool, batchID, pallets, surplus, updatedBy)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -334,7 +289,7 @@ func registerLagerRoutes(mux *http.ServeMux, pool *pgxpool.Pool, cfg lagerConfig
 			return
 		}
 
-		_ = views.LagerSavedBanner(saved).Render(r.Context(), w)
+		renderComponent(w, r, "lager saved banner", views.LagerSavedBanner(saved))
 	}
 
 	mux.HandleFunc("POST /lager/fullgods/{batch_id}/report", func(w http.ResponseWriter, r *http.Request) {
@@ -344,11 +299,6 @@ func registerLagerRoutes(mux *http.ServeMux, pool *pgxpool.Pool, cfg lagerConfig
 			return
 		}
 		handleReport(w, r, batchID)
-	})
-
-	// Legacy route kept for backwards compatibility
-	mux.HandleFunc("POST /lager/fullgods/save", func(w http.ResponseWriter, r *http.Request) {
-		handleReport(w, r, 0)
 	})
 }
 
@@ -414,17 +364,17 @@ func parseNonNegativeInt(raw string) (int, error) {
 const lagerBatchSelectCols = `
 	b.id,
 	b.batch_number,
-	COALESCE(NULLIF(b.recept_bom_snapshot->>'banco_art', ''), a.banco_art, b.extra->>'Banco_Art', ''),
-	COALESCE(NULLIF(b.recept_bom_snapshot->>'name', ''), a.name, b.extra->>'Name', ''),
+	COALESCE(NULLIF(b.article_snapshot->>'banco_art', ''), a.banco_art, b.extra->>'Banco_Art', ''),
+	COALESCE(NULLIF(b.article_snapshot->>'name', ''), a.name, b.extra->>'Name', ''),
 	COALESCE(b.line, b.extra->>'Line', ''),
 	b.status,
 	COALESCE(b.extra->>'Date', to_char(b.started_at AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD')),
 	COALESCE(b.best_before::text, b.extra->>'BB', ''),
-	COALESCE(NULLIF(b.recept_bom_snapshot->>'gtin', ''), a.gtin, b.extra->>'GTIN', ''),
-	COALESCE(NULLIF(b.recept_bom_snapshot->>'gtin_dfp', ''), a.gtin_dfp, ''),
-	COALESCE(NULLIF(b.recept_bom_snapshot->>'gtin_pallet', ''), a.gtin_pallet, ''),
-	COALESCE(NULLIF(b.extra->>'Product_Pallets', ''), b.fullgods_pallets::text, ''),
-	COALESCE(NULLIF(b.extra->>'Product_DFPs', ''), b.fullgods_surplus_trays::text, ''),
+	COALESCE(NULLIF(b.article_snapshot->>'gtin', ''), a.gtin, b.extra->>'GTIN', ''),
+	COALESCE(NULLIF(b.article_snapshot->>'gtin_dfp', ''), a.gtin_dfp, ''),
+	COALESCE(NULLIF(b.article_snapshot->>'gtin_pallet', ''), a.gtin_pallet, ''),
+	COALESCE(b.fullgods_pallets::text, ''),
+	COALESCE(b.fullgods_surplus_trays::text, ''),
 	COALESCE(b.fullgods_updated_by, ''),
 	COALESCE(to_char(b.fullgods_updated_at AT TIME ZONE 'Europe/Stockholm', 'DD-MM-YYYY HH24:MI'), ''),
 	COALESCE(to_char(b.pallet_flag_verified_at AT TIME ZONE 'Europe/Stockholm', 'DD-MM-YYYY HH24:MI'), ''),
@@ -500,8 +450,8 @@ func listRecentBatchesForLager(ctx context.Context, pool *pgxpool.Pool, limit in
 		`SELECT
 			b.id,
 			b.batch_number,
-			COALESCE(NULLIF(b.recept_bom_snapshot->>'banco_art', ''), a.banco_art, b.extra->>'Banco_Art', ''),
-			COALESCE(NULLIF(b.recept_bom_snapshot->>'name', ''), a.name, b.extra->>'Name', ''),
+			COALESCE(NULLIF(b.article_snapshot->>'banco_art', ''), a.banco_art, b.extra->>'Banco_Art', ''),
+			COALESCE(NULLIF(b.article_snapshot->>'name', ''), a.name, b.extra->>'Name', ''),
 			COALESCE(b.line, b.extra->>'Line', ''),
 			b.status,
 			COALESCE(b.extra->>'Date', to_char(b.started_at AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD'))
@@ -558,9 +508,9 @@ func savePalletFlagVerification(
 	return verifiedAt, nil
 }
 
-// saveWarehouseFullgods updates ONLY the finished-goods warehouse fields on batches
-// (fullgods_pallets / extra.Product_Pallets and fullgods_surplus_trays / extra.Product_DFPs)
-// plus audit columns, firing trg_batches_notify -> shift_updated SSE for live tapprapport sync.
+// saveWarehouseFullgods updates ONLY the typed finished-goods warehouse columns on batches
+// (fullgods_pallets and fullgods_surplus_trays) plus audit columns, firing trg_batches_notify ->
+// shift_updated SSE for live tapprapport sync.
 func saveWarehouseFullgods(
 	ctx context.Context,
 	pool *pgxpool.Pool,
@@ -577,13 +527,11 @@ func saveWarehouseFullgods(
 		     fullgods_surplus_trays = $3,
 		     fullgods_updated_at = NOW(),
 		     fullgods_updated_by = $4,
-		     extra = COALESCE(b.extra, '{}'::jsonb)
-		             || jsonb_build_object('Product_Pallets', $2::int, 'Product_DFPs', $3::int),
 		     updated_at = NOW()
 		 FROM (
 		     SELECT b2.id,
-		            COALESCE(NULLIF(b2.recept_bom_snapshot->>'banco_art', ''), a.banco_art, b2.extra->>'Banco_Art', '') AS banco_art,
-		            COALESCE(NULLIF(b2.recept_bom_snapshot->>'name', ''), a.name, b2.extra->>'Name', '') AS article_name
+		            COALESCE(NULLIF(b2.article_snapshot->>'banco_art', ''), a.banco_art, b2.extra->>'Banco_Art', '') AS banco_art,
+		            COALESCE(NULLIF(b2.article_snapshot->>'name', ''), a.name, b2.extra->>'Name', '') AS article_name
 		     FROM batches b2
 		     LEFT JOIN articles a ON a.id = b2.article_id
 		     WHERE b2.id = $1

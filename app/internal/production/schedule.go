@@ -2,6 +2,7 @@ package production
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -9,7 +10,7 @@ import (
 
 var (
 	AppRoles     = []string{"admin", "planner", "qa", "op1", "op2", "wh", "warehouse", "viewer"}
-	StationRoles = []string{"P01", "P02", "P03", "P04", "Blandare", "Truck"}
+	StationRoles = []string{"p01", "p02", "p03", "p04", "mixer", "warehouse"}
 	TeamPalette  = []string{
 		"#2563eb", "#16a34a", "#9333ea", "#ea580c",
 		"#0891b2", "#be123c", "#4f46e5", "#0d9488",
@@ -33,8 +34,8 @@ type PlannedMember struct {
 }
 
 // OpPosition describes a structured crew position on a production line.
-// Code matches PostgreSQL's canonical station_role ('P01'..'P04', 'Blandare', 'Truck').
-// P01 / Op1 is always Skiftledare (Shift Leader).
+// Code matches PostgreSQL's canonical station_role ('p01'..'p04', 'mixer', 'warehouse').
+// p01 / Op1 is always Skiftledare (Shift Leader).
 type OpPosition struct {
 	Code          string
 	OpLabel       string
@@ -45,12 +46,33 @@ type OpPosition struct {
 }
 
 var AllOpPositions = []OpPosition{
-	{Code: "P01", OpLabel: "Op1", RoleTitle: "Skiftledare · Tappförare", DisplayLabel: "Op1 (Skiftledare)", IsShiftLeader: true, Required: true},
-	{Code: "P02", OpLabel: "Op2", RoleTitle: "Pack / Kartongvikare", DisplayLabel: "Op2 (Pack)", IsShiftLeader: false, Required: true},
-	{Code: "P03", OpLabel: "Op3", RoleTitle: "Avrymmare / Pall", DisplayLabel: "Op3 (Avrymmare)", IsShiftLeader: false, Required: true},
-	{Code: "P04", OpLabel: "Op4", RoleTitle: "Extra operatör", DisplayLabel: "Op4 (Extra)", IsShiftLeader: false, Required: false},
-	{Code: "Blandare", OpLabel: "Blandare", RoleTitle: "Mix / Beredning", DisplayLabel: "Blandare (Mix)", IsShiftLeader: false, Required: true},
-	{Code: "Truck", OpLabel: "Truck", RoleTitle: "Truck / Lager", DisplayLabel: "Truck / Lager", IsShiftLeader: false, Required: false},
+	{Code: "p01", OpLabel: "Op1", RoleTitle: "Skiftledare · Tappförare", DisplayLabel: "Op1 (Skiftledare)", IsShiftLeader: true, Required: true},
+	{Code: "p02", OpLabel: "Op2", RoleTitle: "Pack / Kartongvikare", DisplayLabel: "Op2 (Pack)", IsShiftLeader: false, Required: true},
+	{Code: "p03", OpLabel: "Op3", RoleTitle: "Avrymmare / Pall", DisplayLabel: "Op3 (Avrymmare)", IsShiftLeader: false, Required: true},
+	{Code: "p04", OpLabel: "Op4", RoleTitle: "Extra operatör", DisplayLabel: "Op4 (Extra)", IsShiftLeader: false, Required: false},
+	{Code: "mixer", OpLabel: "Blandare", RoleTitle: "Mix / Beredning", DisplayLabel: "Blandare (Mix)", IsShiftLeader: false, Required: true},
+	{Code: "warehouse", OpLabel: "Truck", RoleTitle: "Truck / Lager", DisplayLabel: "Truck / Lager", IsShiftLeader: false, Required: false},
+}
+
+// NormalizeStationRole converts canonical or legacy station role strings to PostgreSQL's
+// canonical snake/lowercase codes ('p01'..'p04', 'mixer', 'warehouse').
+func NormalizeStationRole(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "p01", "op1":
+		return "p01", true
+	case "p02", "op2":
+		return "p02", true
+	case "p03", "op3":
+		return "p03", true
+	case "p04", "op4":
+		return "p04", true
+	case "mixer", "blandare":
+		return "mixer", true
+	case "warehouse", "truck":
+		return "warehouse", true
+	default:
+		return "", false
+	}
 }
 
 // PositionsForLine returns the ordered OP positions for a production line.
@@ -71,25 +93,35 @@ func PositionsForLine(line string) []OpPosition {
 
 // IsShiftLeaderRole returns true when the station role represents Op1 (Skiftledare).
 func IsShiftLeaderRole(role string) bool {
-	return role == "P01"
+	norm, ok := NormalizeStationRole(role)
+	return ok && norm == "p01"
+}
+
+func findOpPosition(role string) (OpPosition, bool) {
+	norm, ok := NormalizeStationRole(role)
+	if !ok {
+		return OpPosition{}, false
+	}
+	for _, p := range AllOpPositions {
+		if p.Code == norm {
+			return p, true
+		}
+	}
+	return OpPosition{}, false
 }
 
 // StationRoleShortOp returns the concise OP code ("Op1", "Op2", ..., "Blandare", "Truck").
 func StationRoleShortOp(role string) string {
-	for _, p := range AllOpPositions {
-		if p.Code == role {
-			return p.OpLabel
-		}
+	if p, ok := findOpPosition(role); ok {
+		return p.OpLabel
 	}
 	return role
 }
 
 // StationRoleDisplay returns the full Swedish position label ("Op1 (Skiftledare)", etc.).
 func StationRoleDisplay(role string) string {
-	for _, p := range AllOpPositions {
-		if p.Code == role {
-			return p.DisplayLabel
-		}
+	if p, ok := findOpPosition(role); ok {
+		return p.DisplayLabel
 	}
 	return role
 }
@@ -100,31 +132,24 @@ func (c ShiftCrew) ShiftLeader() string {
 }
 
 func IsValidAppRole(role string) bool {
-	for _, r := range AppRoles {
-		if r == role {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(AppRoles, role)
 }
 
 func IsValidStationRole(role string) bool {
-	if role == "" {
+	if strings.TrimSpace(role) == "" {
 		return true
 	}
-	for _, r := range StationRoles {
-		if r == role {
-			return true
-		}
-	}
-	return false
+	_, ok := NormalizeStationRole(role)
+	return ok
 }
 
 func StationRoleOrder(role string) int {
-	for i, r := range StationRoles {
-		if r == role {
-			return i
-		}
+	norm, ok := NormalizeStationRole(role)
+	if !ok {
+		return 99
+	}
+	if i := slices.Index(StationRoles, norm); i >= 0 {
+		return i
 	}
 	return 99
 }
@@ -238,17 +263,17 @@ func BuildShiftCrewFromMembers(members []PlannedMember) ShiftCrew {
 		if name == "" {
 			continue
 		}
-		if m.StationRole != "" {
-			byRole[m.StationRole] = append(byRole[m.StationRole], name)
+		if norm, ok := NormalizeStationRole(m.StationRole); ok {
+			byRole[norm] = append(byRole[norm], name)
 		}
 	}
 
 	return ShiftCrew{
-		P01:       strings.Join(byRole["P01"], ", "),
-		P02:       strings.Join(byRole["P02"], ", "),
-		P03:       strings.Join(byRole["P03"], ", "),
-		P04:       strings.Join(byRole["P04"], ", "),
-		Mixer:     strings.Join(byRole["Blandare"], ", "),
-		Warehouse: strings.Join(byRole["Truck"], ", "),
+		P01:       strings.Join(byRole["p01"], ", "),
+		P02:       strings.Join(byRole["p02"], ", "),
+		P03:       strings.Join(byRole["p03"], ", "),
+		P04:       strings.Join(byRole["p04"], ", "),
+		Mixer:     strings.Join(byRole["mixer"], ", "),
+		Warehouse: strings.Join(byRole["warehouse"], ", "),
 	}
 }

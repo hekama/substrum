@@ -335,7 +335,7 @@ func registerArticleRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.H
 			http.Error(w, "Ogiltig status", http.StatusBadRequest)
 			return
 		}
-		editor := firstNonEmpty(strings.TrimSpace(r.PostForm.Get("editor")), "Substrum")
+		editor := actorName(r, firstNonEmpty(r.PostForm.Get("editor"), "Substrum"))
 
 		if err := setArticleStatus(r.Context(), pool, artNo, nextStatus, editor); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -363,7 +363,7 @@ func registerArticleRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.H
 			return
 		}
 		nextActive := strings.EqualFold(strings.TrimSpace(r.PostForm.Get("active")), "true")
-		editor := firstNonEmpty(strings.TrimSpace(r.PostForm.Get("editor")), "Substrum")
+		editor := actorName(r, firstNonEmpty(r.PostForm.Get("editor"), "Substrum"))
 
 		if err := setArticleActive(r.Context(), pool, artNo, nextActive, editor); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -458,44 +458,7 @@ func registerArticleRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.H
 
 func makeArticleEventsHandler(hub *events.Hub, heartbeat time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		flusher, ok := w.(http.Flusher)
-		if !ok {
-			http.Error(w, "SSE stöds inte av servern", http.StatusInternalServerError)
-			return
-		}
-
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		w.Header().Set("X-Accel-Buffering", "no")
-
-		ch, unsubscribe := hub.SubscribeArticle()
-		defer unsubscribe()
-
-		if _, err := fmt.Fprint(w, ": connected\n\n"); err != nil {
-			return
-		}
-		flusher.Flush()
-
-		ticker := time.NewTicker(heartbeat)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-r.Context().Done():
-				return
-			case <-ch:
-				if _, err := fmt.Fprint(w, "event: article-updated\ndata: refresh\n\n"); err != nil {
-					return
-				}
-				flusher.Flush()
-			case <-ticker.C:
-				if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
-					return
-				}
-				flusher.Flush()
-			}
-		}
+		serveSSETopic(w, r, "article-updated", heartbeat, hub.SubscribeArticle)
 	}
 }
 
@@ -728,8 +691,7 @@ func parseArticleForm(values url.Values, isUpdate bool, existingBancoArt string)
 
 	in.RecipeFile = nullableStr(values.Get("recipe_file"))
 	in.LogotypeImage = nullableStr(values.Get("logotype_image"))
-	hasLabelRaw := strings.TrimSpace(values.Get("has_can_label"))
-	in.HasCanLabel = hasLabelRaw == "1" || strings.EqualFold(hasLabelRaw, "true") || hasLabelRaw == "on"
+	in.HasCanLabel = parseBoolFlag(values.Get("has_can_label"))
 	in.CanLabelName = nullableStr(values.Get("can_label_name"))
 	in.CanLabelImage = nullableStr(values.Get("can_label_image"))
 	in.Notes = nullableStr(values.Get("notes"))
@@ -911,46 +873,49 @@ func loadArticleListData(ctx context.Context, pool *pgxpool.Pool, filter views.A
 	return out, nil
 }
 
+const articleSelectSQL = `
+	SELECT
+		id,
+		banco_art,
+		COALESCE(customer_art, ''),
+		name,
+		COALESCE(name_print, ''),
+		COALESCE(batch_prefix, ''),
+		COALESCE(brand, ''),
+		COALESCE(product_type, ''),
+		COALESCE(compatible_lines, '{}'::text[]),
+		status,
+		active,
+		COALESCE(gtin, ''),
+		COALESCE(gtin_dfp, ''),
+		COALESCE(gtin_pallet, ''),
+		COALESCE(bb_days, 546),
+		COALESCE(product_size_ml::text, ''),
+		COALESCE(can_type, ''),
+		COALESCE(lid_type, ''),
+		COALESCE(dfp_tray, ''),
+		COALESCE(dfp_size, 0),
+		COALESCE(dfps_per_pallet, 0),
+		COALESCE(pallet_type, ''),
+		COALESCE(co2_nominal::text, ''),
+		COALESCE(brix_nominal::text, ''),
+		COALESCE(pasteur_temp, ''),
+		COALESCE(line_settings, '{}'::jsonb),
+		COALESCE(quality_specs, '{}'::jsonb),
+		COALESCE(recipe_file, ''),
+		COALESCE(logotype_image, ''),
+		has_can_label,
+		COALESCE(can_label_name, ''),
+		COALESCE(can_label_image, ''),
+		COALESCE(notes, ''),
+		COALESCE(editor, ''),
+		to_char(created_at AT TIME ZONE 'Europe/Stockholm', 'DD-MM-YYYY'),
+		to_char(updated_at AT TIME ZONE 'Europe/Stockholm', 'DD-MM-YYYY HH24:MI')
+	FROM articles
+`
+
 func queryFilteredArticles(ctx context.Context, pool *pgxpool.Pool, f views.ArticleFilter, now time.Time) ([]views.ArticleDetail, error) {
-	const sql = `
-		SELECT
-			id,
-			banco_art,
-			COALESCE(customer_art, ''),
-			name,
-			COALESCE(name_print, ''),
-			COALESCE(batch_prefix, ''),
-			COALESCE(brand, ''),
-			COALESCE(product_type, ''),
-			COALESCE(compatible_lines, '{}'::text[]),
-			status,
-			active,
-			COALESCE(gtin, ''),
-			COALESCE(gtin_dfp, ''),
-			COALESCE(gtin_pallet, ''),
-			COALESCE(bb_days, 546),
-			COALESCE(product_size_ml::text, ''),
-			COALESCE(can_type, ''),
-			COALESCE(lid_type, ''),
-			COALESCE(dfp_tray, ''),
-			COALESCE(dfp_size, 0),
-			COALESCE(dfps_per_pallet, 0),
-			COALESCE(pallet_type, ''),
-			COALESCE(co2_nominal::text, ''),
-			COALESCE(brix_nominal::text, ''),
-			COALESCE(pasteur_temp, ''),
-			COALESCE(line_settings, '{}'::jsonb),
-			COALESCE(quality_specs, '{}'::jsonb),
-			COALESCE(recipe_file, ''),
-			COALESCE(logotype_image, ''),
-			has_can_label,
-			COALESCE(can_label_name, ''),
-			COALESCE(can_label_image, ''),
-			COALESCE(notes, ''),
-			COALESCE(editor, ''),
-			to_char(created_at AT TIME ZONE 'Europe/Stockholm', 'DD-MM-YYYY'),
-			to_char(updated_at AT TIME ZONE 'Europe/Stockholm', 'DD-MM-YYYY HH24:MI')
-		FROM articles
+	const sql = articleSelectSQL + `
 		WHERE (
 			($1 = 'validate' AND active = TRUE AND status <> 'Godkänd')
 			OR ($1 <> 'validate' AND ($2 = TRUE OR active = TRUE))
@@ -1008,31 +973,48 @@ func articleMatchesSearch(a views.ArticleDetail, qLower string) bool {
 
 func lookupArticlesByBarcode(ctx context.Context, pool *pgxpool.Pool, code string) ([]views.ArticleDetail, error) {
 	now := swedishNow()
-	all, err := queryFilteredArticles(ctx, pool, views.ArticleFilter{
-		Tab:          "all",
-		ProductType:  "ALL",
-		Line:         "ALL",
-		Brand:        "ALL",
-		Status:       "ALL",
-		ShowArchived: true,
-	}, now)
-	if err != nil {
-		return nil, err
+	trimmed := strings.TrimSpace(code)
+	norm := production.NormalizeBarcode(code)
+	noZero := strings.TrimLeft(norm, "0")
+	if trimmed == "" {
+		return nil, nil
 	}
 
+	const sql = articleSelectSQL + `
+		WHERE lower(trim(banco_art)) = lower($1)
+		   OR (customer_art IS NOT NULL AND lower(trim(customer_art)) = lower($1))
+		   OR ($2 <> '' AND (
+				regexp_replace(COALESCE(gtin, ''), '\s+', '', 'g') = $2
+				OR regexp_replace(COALESCE(gtin_dfp, ''), '\s+', '', 'g') = $2
+				OR regexp_replace(COALESCE(gtin_pallet, ''), '\s+', '', 'g') = $2
+		   ))
+		   OR ($3 <> '' AND (
+				ltrim(regexp_replace(COALESCE(gtin, ''), '\s+', '', 'g'), '0') = $3
+				OR ltrim(regexp_replace(COALESCE(gtin_dfp, ''), '\s+', '', 'g'), '0') = $3
+				OR ltrim(regexp_replace(COALESCE(gtin_pallet, ''), '\s+', '', 'g'), '0') = $3
+		   ))
+		ORDER BY active DESC, banco_art ASC
+	`
+	rows, err := pool.Query(ctx, sql, trimmed, norm, noZero)
+	if err != nil {
+		return nil, fmt.Errorf("lookup articles by barcode: %w", err)
+	}
+	defer rows.Close()
+
 	var activeHits, archivedHits []views.ArticleDetail
-	for _, a := range all {
-		if production.BarcodeMatches(a.GTIN, code) ||
-			production.BarcodeMatches(a.GTINDfp, code) ||
-			production.BarcodeMatches(a.GTINPallet, code) ||
-			strings.EqualFold(strings.TrimSpace(a.BancoArt), strings.TrimSpace(code)) ||
-			(a.CustomerArt != "" && strings.EqualFold(strings.TrimSpace(a.CustomerArt), strings.TrimSpace(code))) {
-			if a.Active {
-				activeHits = append(activeHits, a)
-			} else {
-				archivedHits = append(archivedHits, a)
-			}
+	for rows.Next() {
+		a, err := scanArticleRow(rows, now)
+		if err != nil {
+			return nil, fmt.Errorf("scan barcode article: %w", err)
 		}
+		if a.Active {
+			activeHits = append(activeHits, a)
+		} else {
+			archivedHits = append(archivedHits, a)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	if len(activeHits) > 0 {
 		return activeHits, nil
@@ -1065,47 +1047,7 @@ func groupArticlesByBrand(articles []views.ArticleDetail) []views.ArticleBrandGr
 
 func queryArticleDetail(ctx context.Context, pool *pgxpool.Pool, bancoArt string) (views.ArticleDetail, error) {
 	now := swedishNow()
-	const sql = `
-		SELECT
-			id,
-			banco_art,
-			COALESCE(customer_art, ''),
-			name,
-			COALESCE(name_print, ''),
-			COALESCE(batch_prefix, ''),
-			COALESCE(brand, ''),
-			COALESCE(product_type, ''),
-			COALESCE(compatible_lines, '{}'::text[]),
-			status,
-			active,
-			COALESCE(gtin, ''),
-			COALESCE(gtin_dfp, ''),
-			COALESCE(gtin_pallet, ''),
-			COALESCE(bb_days, 546),
-			COALESCE(product_size_ml::text, ''),
-			COALESCE(can_type, ''),
-			COALESCE(lid_type, ''),
-			COALESCE(dfp_tray, ''),
-			COALESCE(dfp_size, 0),
-			COALESCE(dfps_per_pallet, 0),
-			COALESCE(pallet_type, ''),
-			COALESCE(co2_nominal::text, ''),
-			COALESCE(brix_nominal::text, ''),
-			COALESCE(pasteur_temp, ''),
-			COALESCE(line_settings, '{}'::jsonb),
-			COALESCE(quality_specs, '{}'::jsonb),
-			COALESCE(recipe_file, ''),
-			COALESCE(logotype_image, ''),
-			has_can_label,
-			COALESCE(can_label_name, ''),
-			COALESCE(can_label_image, ''),
-			COALESCE(notes, ''),
-			COALESCE(editor, ''),
-			to_char(created_at AT TIME ZONE 'Europe/Stockholm', 'DD-MM-YYYY'),
-			to_char(updated_at AT TIME ZONE 'Europe/Stockholm', 'DD-MM-YYYY HH24:MI')
-		FROM articles
-		WHERE banco_art = $1
-	`
+	const sql = articleSelectSQL + ` WHERE banco_art = $1`
 	row := pool.QueryRow(ctx, sql, bancoArt)
 	a, err := scanArticleRow(row, now)
 	if err != nil {
@@ -1553,20 +1495,22 @@ func replaceArticleBomItemsTx(ctx context.Context, tx pgx.Tx, articleID int64, i
 }
 
 func addArticleBomItem(ctx context.Context, pool *pgxpool.Pool, bancoArt string, item production.BomItem) error {
-	var articleID int64
-	if err := pool.QueryRow(ctx, `SELECT id FROM articles WHERE banco_art = $1`, bancoArt).Scan(&articleID); err != nil {
-		return err
-	}
-	var nextSort int
-	_ = pool.QueryRow(ctx, `SELECT COALESCE(MAX(sort_order), -1) + 1 FROM article_bom_items WHERE article_id = $1`, articleID).Scan(&nextSort)
-
-	_, err := pool.Exec(
+	tag, err := pool.Exec(
 		ctx,
 		`INSERT INTO article_bom_items (article_id, item_type, code, name, quantity, unit, notes, sort_order)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		articleID, item.ItemType, item.Code, item.Name, item.Quantity, item.Unit, item.Notes, nextSort,
+		 SELECT a.id, $2, $3, $4, $5, $6, $7,
+		        COALESCE((SELECT MAX(sort_order) FROM article_bom_items WHERE article_id = a.id), -1) + 1
+		 FROM articles a
+		 WHERE a.banco_art = $1`,
+		bancoArt, item.ItemType, item.Code, item.Name, item.Quantity, item.Unit, item.Notes,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
 }
 
 func setArticleStatus(ctx context.Context, pool *pgxpool.Pool, bancoArt, nextStatus, editor string) error {
@@ -1771,11 +1715,7 @@ func diffArticleChanges(prev, next views.ArticleDetail) (string, string) {
 }
 
 func safeArticleRedirect(raw, fallback string) string {
-	s := strings.TrimSpace(raw)
-	if strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//") {
-		return s
-	}
-	return fallback
+	return safeRedirectPath(raw, fallback)
 }
 
 func jsonNumStr(m map[string]any, key string) string {
@@ -1788,23 +1728,14 @@ func jsonNumStr(m map[string]any, key string) string {
 	}
 	switch n := v.(type) {
 	case float64:
-		s := strconv.FormatFloat(n, 'f', 2, 64)
-		s = strings.TrimRight(s, "0")
-		s = strings.TrimRight(s, ".")
-		return s
+		return format.TrimFloat(n, 2)
 	default:
 		return strings.TrimSpace(fmt.Sprintf("%v", v))
 	}
 }
 
 func trimTrailingNumericZeros(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" || !strings.Contains(s, ".") {
-		return s
-	}
-	s = strings.TrimRight(s, "0")
-	s = strings.TrimRight(s, ".")
-	return s
+	return format.TrimNumericZeros(s)
 }
 
 func derefStr(p *string) string {
@@ -1825,8 +1756,5 @@ func derefFloatStr(p *float64) string {
 	if p == nil {
 		return ""
 	}
-	s := strconv.FormatFloat(*p, 'f', 2, 64)
-	s = strings.TrimRight(s, "0")
-	s = strings.TrimRight(s, ".")
-	return s
+	return format.TrimFloat(*p, 2)
 }

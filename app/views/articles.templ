@@ -1,24 +1,12 @@
 package views
 
 import (
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 
 	"substrum/internal/production"
 )
-
-func bomItemsJSON(items []production.BomItem) string {
-	if len(items) == 0 {
-		return "[]"
-	}
-	b, err := json.Marshal(items)
-	if err != nil {
-		return "[]"
-	}
-	return string(b)
-}
 
 // =============================================================================
 // 1. MAIN ARTIKLAR WORKSPACE (Artiklar, Valideras!, Veckans produktion, Ändringslogg)
@@ -55,17 +43,14 @@ templ ArticlesPage(data ArticleListData) {
 					</div>
 				</div>
 				<div class="flex flex-wrap items-center gap-2">
-					<span class="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 rounded-full px-2.5 py-0.5">
-						<span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
-						Realtidssynk
-					</span>
+					@RealtimeBadge()
 					<button
 						type="button"
 						@click="aiModalOpen = true"
 						class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
 						title="AI-receptimport (Gemini PDF-tolkning)"
 					>
-						<svg class="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+						<svg class="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
 							<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
 							<polyline points="14 2 14 8 20 8"></polyline>
 							<path d="M12 18v-6M9 15l3-3 3 3"></path>
@@ -77,36 +62,21 @@ templ ArticlesPage(data ArticleListData) {
 						class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
 						title="Ladda ner Loftware NiceLabel CSV (UTF-8 BOM, semikolonavgränsad)"
 					>
-						<svg class="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-							<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-							<polyline points="7 10 12 15 17 10"></polyline>
-							<line x1="12" y1="15" x2="12" y2="3"></line>
-						</svg>
+						@IconDownload("w-3.5 h-3.5 text-slate-600 dark:text-slate-300")
 						NiceLabel CSV
 					</a>
 					<a
 						href="/articles/new"
 						class="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 px-3.5 py-1.5 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white"
 					>
-						<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-							<line x1="12" y1="5" x2="12" y2="19"></line>
-							<line x1="5" y1="12" x2="19" y2="12"></line>
-						</svg>
+						@IconPlus("w-3.5 h-3.5")
 						Ny artikel
 					</a>
 				</div>
 			</div>
 
-			if data.FlashMessage != "" {
-				<div class="rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 px-4 py-2.5 text-sm font-medium text-emerald-800 dark:text-emerald-300">
-					{ data.FlashMessage }
-				</div>
-			}
-			if data.ErrorMessage != "" {
-				<div class="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 px-4 py-2.5 text-sm font-medium text-red-800 dark:text-red-300">
-					{ data.ErrorMessage }
-				</div>
-			}
+			@AlertBanner("success", data.FlashMessage)
+			@AlertBanner("error", data.ErrorMessage)
 
 			if data.Filter.Tab == "production" {
 				@ArticlesProductionTab(data)
@@ -348,7 +318,7 @@ templ ArticlesTableView(articles []ArticleDetail, filter ArticleFilter) {
 			</thead>
 			<tbody class="divide-y divide-slate-100 dark:divide-slate-800/70">
 				for _, a := range articles {
-					<tr class={ tableRowClass(a.Active) }>
+					<tr class={ activeRowClass(a.Active) }>
 						<td class="px-3.5 py-2.5 whitespace-nowrap">
 							<a href={ templ.SafeURL(articlePath(a.BancoArt)) } class={ "inline-flex items-center gap-1.5 font-mono font-bold hover:underline " + articleNumberTextClass(a.Status) }>
 								@articleStatusIcon(a.Status)
@@ -1384,13 +1354,6 @@ func cardContainerClass(active bool) string {
 	return base
 }
 
-func tableRowClass(active bool) string {
-	if !active {
-		return "hover:bg-slate-50 dark:hover:bg-slate-800/50 opacity-65 bg-slate-50/50 dark:bg-slate-900/50"
-	}
-	return "hover:bg-slate-50 dark:hover:bg-slate-800/50"
-}
-
 func archiveButtonClass(active bool) string {
 	if active {
 		return "inline-flex items-center rounded-lg border border-red-200 dark:border-red-800/70 bg-red-50 dark:bg-red-950/50 px-3 py-2 text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/50"
@@ -1424,13 +1387,6 @@ func readonlyInputClass(readonly bool) string {
 		return "w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-3 py-2 text-sm text-slate-600 dark:text-slate-400 cursor-not-allowed"
 	}
 	return "w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 px-3 py-2 text-sm"
-}
-
-func firstOrDefault(v, fallback string) string {
-	if strings.TrimSpace(v) == "" {
-		return fallback
-	}
-	return v
 }
 
 func suffixIfSet(v, suffix string) string {

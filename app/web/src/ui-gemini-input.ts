@@ -8,9 +8,14 @@ interface ExtractResponse {
   value?: string | null;
   confidence?: string;
   notes?: string;
+  product_name?: string | null;
+  match_status?: string;
+  match_note?: string;
   image_id?: number;
   error?: string;
 }
+
+type MatchStatus = "" | "match" | "mismatch" | "uncertain";
 
 const boolAttrConverter = {
   fromAttribute(val: string | null): boolean {
@@ -36,6 +41,7 @@ export class UiGeminiInput extends LitElement {
   @property({ type: String, attribute: "extract-type" }) extractType = "";
   @property({ converter: boolAttrConverter, attribute: "save-image" }) saveImage = false;
   @property({ type: String, attribute: "batch-id" }) batchId = "";
+  @property({ type: String, attribute: "compare-expected" }) compareExpected = "";
   @property({ type: String }) endpoint = "/api/extract";
   @property({ converter: boolAttrConverter }) required = false;
 
@@ -43,6 +49,9 @@ export class UiGeminiInput extends LitElement {
   @state() private errorMsg = "";
   @state() private statusMsg = "";
   @state() private imageId = "";
+  @state() private productName = "";
+  @state() private matchStatus: MatchStatus = "";
+  @state() private matchNote = "";
 
   // Render into Light DOM so <input> participates natively in <form> & HTMX
   protected override createRenderRoot() {
@@ -103,6 +112,9 @@ export class UiGeminiInput extends LitElement {
     try {
       const maxDim = Math.max(srcWidth, srcHeight);
       const scale = maxDim > MAX_DIMENSION ? MAX_DIMENSION / maxDim : 1;
+      if (scale === 1 && file.type === "image/jpeg" && file.size <= 600 * 1024) {
+        return file;
+      }
       const targetW = Math.max(1, Math.round(srcWidth * scale));
       const targetH = Math.max(1, Math.round(srcHeight * scale));
 
@@ -111,6 +123,8 @@ export class UiGeminiInput extends LitElement {
       canvas.height = targetH;
       const ctx = canvas.getContext("2d");
       if (!ctx) {
+        canvas.width = 0;
+        canvas.height = 0;
         return file;
       }
       ctx.drawImage(source, 0, 0, targetW, targetH);
@@ -118,6 +132,8 @@ export class UiGeminiInput extends LitElement {
       const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob((b) => resolve(b), "image/jpeg", JPEG_QUALITY)
       );
+      canvas.width = 0;
+      canvas.height = 0;
       return blob ?? file;
     } finally {
       if ("close" in source && typeof source.close === "function") {
@@ -164,6 +180,9 @@ export class UiGeminiInput extends LitElement {
     this.loading = true;
     this.errorMsg = "";
     this.statusMsg = "";
+    this.productName = "";
+    this.matchStatus = "";
+    this.matchNote = "";
 
     try {
       const compressed = await this.compressImage(file);
@@ -176,13 +195,24 @@ export class UiGeminiInput extends LitElement {
       if (this.batchId.trim()) {
         fd.append("batch_id", this.batchId.trim());
       }
+      if (this.compareExpected.trim()) {
+        fd.append("compare_expected", this.compareExpected.trim());
+      }
 
       const url = this.endpoint.trim() || "/api/extract";
-      const resp = await fetch(url, {
-        method: "POST",
-        body: fd,
-        credentials: "same-origin",
-      });
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = controller ? window.setTimeout(() => controller.abort(), 25000) : null;
+      let resp: Response;
+      try {
+        resp = await fetch(url, {
+          method: "POST",
+          body: fd,
+          credentials: "same-origin",
+          signal: controller ? controller.signal : undefined,
+        });
+      } finally {
+        if (timer !== null) window.clearTimeout(timer);
+      }
 
       let data: ExtractResponse = {};
       try {
@@ -202,6 +232,16 @@ export class UiGeminiInput extends LitElement {
 
       if (typeof data.image_id === "number" && data.image_id > 0) {
         this.imageId = String(data.image_id);
+      }
+      if (typeof data.product_name === "string" && data.product_name.trim()) {
+        this.productName = data.product_name.trim();
+      }
+      const rawStatus = typeof data.match_status === "string" ? data.match_status.trim().toLowerCase() : "";
+      if (rawStatus === "match" || rawStatus === "mismatch" || rawStatus === "uncertain") {
+        this.matchStatus = rawStatus;
+      }
+      if (typeof data.match_note === "string" && data.match_note.trim()) {
+        this.matchNote = data.match_note.trim();
       }
 
       const extracted = typeof data.value === "string" ? data.value.trim() : "";
@@ -238,6 +278,65 @@ export class UiGeminiInput extends LitElement {
       this.loading = false;
       fileInput.value = "";
     }
+  }
+
+  private renderMatchBadge() {
+    if (!this.matchStatus) return null;
+
+    const detail = this.matchNote || this.productName;
+    if (this.matchStatus === "match") {
+      return html`
+        <div
+          data-match-status="match"
+          class="flex items-start gap-1.5 rounded-md border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-1 text-[11px] text-emerald-800 dark:text-emerald-200"
+        >
+          <span class="inline-flex items-center gap-1 font-bold shrink-0">
+            <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+            Rätt produkt
+          </span>
+          ${detail ? html`<span class="min-w-0 break-words">${detail}</span>` : null}
+        </div>
+      `;
+    }
+
+    if (this.matchStatus === "mismatch") {
+      return html`
+        <div
+          role="alert"
+          data-match-status="mismatch"
+          class="flex items-start gap-1.5 rounded-md border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/60 px-2 py-1 text-[11px] text-red-800 dark:text-red-200"
+        >
+          <span class="inline-flex items-center gap-1 font-bold shrink-0">
+            <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+            Fel produkt!
+          </span>
+          ${detail ? html`<span class="min-w-0 break-words">${detail}</span>` : null}
+        </div>
+      `;
+    }
+
+    return html`
+      <div
+        role="status"
+        data-match-status="uncertain"
+        class="flex items-start gap-1.5 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-2 py-1 text-[11px] text-amber-900 dark:text-amber-200"
+      >
+        <span class="inline-flex items-center gap-1 font-bold shrink-0">
+          <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+            <line x1="12" y1="9" x2="12" y2="13"></line>
+            <line x1="12" y1="17" x2="12.01" y2="17"></line>
+          </svg>
+          Kontrollera produkt
+        </span>
+        ${detail ? html`<span class="min-w-0 break-words">${detail}</span>` : null}
+      </div>
+    `;
   }
 
   protected override render() {
@@ -289,6 +388,7 @@ export class UiGeminiInput extends LitElement {
         ${hiddenName
           ? html`<input type="hidden" name=${hiddenName} .value=${this.imageId} />`
           : null}
+        ${this.renderMatchBadge()}
         ${this.errorMsg
           ? html`<p role="alert" class="text-xs font-medium text-red-600 dark:text-red-400">${this.errorMsg}</p>`
           : null}

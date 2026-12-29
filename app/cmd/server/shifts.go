@@ -15,22 +15,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"substrum/internal/auth"
 	"substrum/internal/events"
 	"substrum/internal/production"
 	"substrum/views"
 )
-
-func swedishLocation() *time.Location {
-	loc, err := time.LoadLocation("Europe/Stockholm")
-	if err != nil {
-		return time.FixedZone("CET", 3600)
-	}
-	return loc
-}
-
-func swedishNow() time.Time {
-	return time.Now().In(swedishLocation())
-}
 
 func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub, docs *documentRenderer) {
 	if docs == nil {
@@ -49,6 +38,14 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 		shiftType := strings.TrimSpace(r.PostForm.Get("shift_type"))
 		if !production.IsValidShift(shiftType) {
 			shiftType = production.DefaultShiftType(swedishNow())
+		}
+		scope, ok := requireLineScope(w, r, pool, line)
+		if !ok {
+			return
+		}
+		if scope.Restricted && !strings.EqualFold(shiftType, scope.ShiftType) {
+			http.Error(w, forbiddenScopeMsg, http.StatusForbidden)
+			return
 		}
 
 		crew := production.ShiftCrew{
@@ -69,7 +66,21 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			Refractometer: normalizeOkValue(r.PostForm.Get("chk_refractometer")),
 		}
 
-		if _, err := createActiveShift(r.Context(), pool, line, shiftType, crew, checklist); err != nil {
+		// Pre-fill & freeze absences from form payload or staff_roster for today's (line, shift_type).
+		var absences []production.ShiftAbsence
+		if rawAbs := strings.TrimSpace(r.PostForm.Get("absences_json")); rawAbs != "" {
+			_ = json.Unmarshal([]byte(rawAbs), &absences)
+		} else {
+			todayISO := swedishNow().Format("2006-01-02")
+			if roster, err := queryPlannedRosterForShift(r.Context(), pool, todayISO, line, shiftType); err == nil {
+				absences = roster.Absences
+				if crew.Absent == "" && roster.Crew.Absent != "" {
+					crew.Absent = roster.Crew.Absent
+				}
+			}
+		}
+
+		if _, err := createActiveShift(r.Context(), pool, line, shiftType, crew, absences, checklist); err != nil {
 			log.Printf("start shift on %s: %v", line, err)
 			http.Error(w, "Kunde inte starta skiftet: "+err.Error(), http.StatusConflict)
 			return
@@ -82,6 +93,9 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 		shiftID, err := parsePathInt64(r, "shiftId")
 		if err != nil {
 			http.Error(w, "Ogiltigt skift-ID", http.StatusBadRequest)
+			return
+		}
+		if !requireShiftAccess(w, r, pool, shiftID) {
 			return
 		}
 		data, err := loadTappningsRapportData(r.Context(), pool, shiftID)
@@ -100,32 +114,13 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 		}
 	})
 
-	mux.HandleFunc("GET /shifts/{shiftId}/partial", func(w http.ResponseWriter, r *http.Request) {
-		shiftID, err := parsePathInt64(r, "shiftId")
-		if err != nil {
-			http.Error(w, "Ogiltigt skift-ID", http.StatusBadRequest)
-			return
-		}
-		data, err := loadTappningsRapportData(r.Context(), pool, shiftID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			http.Error(w, "Skift hittades inte", http.StatusNotFound)
-			return
-		}
-		if err != nil {
-			log.Printf("load tappningsrapport partial %d: %v", shiftID, err)
-			http.Error(w, "Databasfel", http.StatusInternalServerError)
-			return
-		}
-		if err := docs.renderTapprapportBody(w, data); err != nil {
-			log.Printf("render tappningsrapport partial %d: %v", shiftID, err)
-			http.Error(w, "Kunde inte rendera dokumentinnehåll", http.StatusInternalServerError)
-		}
-	})
-
 	mux.HandleFunc("POST /shifts/{shiftId}/update", func(w http.ResponseWriter, r *http.Request) {
 		shiftID, err := parsePathInt64(r, "shiftId")
 		if err != nil {
 			http.Error(w, "Ogiltigt skift-ID", http.StatusBadRequest)
+			return
+		}
+		if !requireShiftAccess(w, r, pool, shiftID) {
 			return
 		}
 		if err := r.ParseForm(); err != nil {
@@ -142,7 +137,7 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			return
 		}
 
-		if redir := r.PostForm.Get("redirect"); redir != "" && strings.HasPrefix(redir, "/batches") {
+		if redir := safeRedirectPath(r.PostForm.Get("redirect"), ""); strings.HasPrefix(redir, "/batches") {
 			http.Redirect(w, r, redir, http.StatusSeeOther)
 			return
 		}
@@ -153,6 +148,9 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 		shiftID, err := parsePathInt64(r, "shiftId")
 		if err != nil {
 			http.Error(w, "Ogiltigt skift-ID", http.StatusBadRequest)
+			return
+		}
+		if !requireShiftAccess(w, r, pool, shiftID) {
 			return
 		}
 		if err := r.ParseForm(); err != nil {
@@ -179,6 +177,9 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			http.Error(w, "Ogiltigt skift-ID", http.StatusBadRequest)
 			return
 		}
+		if !requireShiftAccess(w, r, pool, shiftID) {
+			return
+		}
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "Kunde inte läsa formulärdata", http.StatusBadRequest)
 			return
@@ -189,26 +190,16 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			http.Error(w, "Kunde inte spara stopp: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		if !production.IsValidLine(line) {
-			line = "B01"
-		}
-		if r.Header.Get("X-Offline-Replay") == "true" {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		target := fmt.Sprintf("/batches?line=%s", url.QueryEscape(line))
-		if r.Header.Get("HX-Request") == "true" {
-			w.Header().Set("HX-Redirect", target)
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		http.Redirect(w, r, target, http.StatusSeeOther)
+		respondStopMutation(w, r, line)
 	})
 
 	mux.HandleFunc("POST /shifts/{shiftId}/stops/{stopId}/end", func(w http.ResponseWriter, r *http.Request) {
 		shiftID, err := parsePathInt64(r, "shiftId")
 		if err != nil {
 			http.Error(w, "Ogiltigt skift-ID", http.StatusBadRequest)
+			return
+		}
+		if !requireShiftAccess(w, r, pool, shiftID) {
 			return
 		}
 		stopID, err := parsePathInt64(r, "stopId")
@@ -225,26 +216,16 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			http.Error(w, "Kunde inte avsluta stopp", http.StatusInternalServerError)
 			return
 		}
-		if !production.IsValidLine(line) {
-			line = "B01"
-		}
-		if r.Header.Get("X-Offline-Replay") == "true" {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		target := fmt.Sprintf("/batches?line=%s", url.QueryEscape(line))
-		if r.Header.Get("HX-Request") == "true" {
-			w.Header().Set("HX-Redirect", target)
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		http.Redirect(w, r, target, http.StatusSeeOther)
+		respondStopMutation(w, r, line)
 	})
 
 	mux.HandleFunc("POST /shifts/{shiftId}/stops/{stopId}/delete", func(w http.ResponseWriter, r *http.Request) {
 		shiftID, err := parsePathInt64(r, "shiftId")
 		if err != nil {
 			http.Error(w, "Ogiltigt skift-ID", http.StatusBadRequest)
+			return
+		}
+		if !requireShiftAccess(w, r, pool, shiftID) {
 			return
 		}
 		stopID, err := parsePathInt64(r, "stopId")
@@ -258,26 +239,16 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			http.Error(w, "Kunde inte ta bort stopp", http.StatusInternalServerError)
 			return
 		}
-		if !production.IsValidLine(line) {
-			line = "B01"
-		}
-		if r.Header.Get("X-Offline-Replay") == "true" {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		target := fmt.Sprintf("/batches?line=%s", url.QueryEscape(line))
-		if r.Header.Get("HX-Request") == "true" {
-			w.Header().Set("HX-Redirect", target)
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		http.Redirect(w, r, target, http.StatusSeeOther)
+		respondStopMutation(w, r, line)
 	})
 
 	mux.HandleFunc("POST /shifts/{shiftId}/deviations", func(w http.ResponseWriter, r *http.Request) {
 		shiftID, err := parsePathInt64(r, "shiftId")
 		if err != nil {
 			http.Error(w, "Ogiltigt skift-ID", http.StatusBadRequest)
+			return
+		}
+		if !requireShiftAccess(w, r, pool, shiftID) {
 			return
 		}
 		if err := r.ParseForm(); err != nil {
@@ -290,7 +261,7 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			return
 		}
 
-		if redir := r.PostForm.Get("redirect"); redir != "" && strings.HasPrefix(redir, "/batches") {
+		if redir := safeRedirectPath(r.PostForm.Get("redirect"), ""); strings.HasPrefix(redir, "/batches") {
 			http.Redirect(w, r, redir, http.StatusSeeOther)
 			return
 		}
@@ -312,6 +283,9 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			http.Error(w, "Ogiltigt skift-ID", http.StatusBadRequest)
 			return
 		}
+		if !requireShiftAccess(w, r, pool, shiftID) {
+			return
+		}
 		devID, err := parsePathInt64(r, "devId")
 		if err != nil {
 			http.Error(w, "Ogiltigt avvikelse-ID", http.StatusBadRequest)
@@ -323,7 +297,7 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			http.Error(w, "Kunde inte ta bort avvikelse", http.StatusInternalServerError)
 			return
 		}
-		if redir := r.PostForm.Get("redirect"); redir != "" && strings.HasPrefix(redir, "/batches") {
+		if redir := safeRedirectPath(r.PostForm.Get("redirect"), ""); strings.HasPrefix(redir, "/batches") {
 			http.Redirect(w, r, redir, http.StatusSeeOther)
 			return
 		}
@@ -338,7 +312,135 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 		}
 	})
 
-	mux.HandleFunc("GET /shifts/{shiftId}/events", makeShiftEventsHandler(hub, 25*time.Second))
+	// Active shift absences (Op1 or admin): add/update or remove entries in shifts.data.absences
+	mux.HandleFunc("POST /shifts/{shiftId}/absences", func(w http.ResponseWriter, r *http.Request) {
+		shiftID, err := parsePathInt64(r, "shiftId")
+		if err != nil {
+			http.Error(w, "Ogiltigt skift-ID", http.StatusBadRequest)
+			return
+		}
+		if !canManageShiftAbsences(r) {
+			http.Error(w, "Åtkomst nekad — endast Op1 eller administratör kan ändra frånvaro på skift.", http.StatusForbidden)
+			return
+		}
+		if !requireShiftAccess(w, r, pool, shiftID) {
+			return
+		}
+		var payload struct {
+			StaffID int64  `json:"staff_id"`
+			Name    string `json:"name"`
+			Reason  string `json:"reason"`
+			Note    string `json:"note"`
+		}
+		var redirectTarget string
+		if isJSONRequest(r) {
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				writeJSONError(w, http.StatusBadRequest, "Ogiltig JSON")
+				return
+			}
+		} else {
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "Kunde inte läsa formulärdata", http.StatusBadRequest)
+				return
+			}
+			if rawID := strings.TrimSpace(r.PostForm.Get("staff_id")); rawID != "" {
+				parsed, err := strconv.ParseInt(rawID, 10, 64)
+				if err != nil || parsed <= 0 {
+					http.Error(w, "Ogiltigt staff_id", http.StatusBadRequest)
+					return
+				}
+				payload.StaffID = parsed
+			}
+			payload.Name = strings.TrimSpace(r.PostForm.Get("name"))
+			payload.Reason = firstNonEmpty(r.PostForm.Get("reason"), r.PostForm.Get("absence_reason"))
+			payload.Note = strings.TrimSpace(r.PostForm.Get("note"))
+			redirectTarget = r.PostForm.Get("redirect")
+		}
+
+		updated, statusCode, err := upsertActiveShiftAbsence(r.Context(), pool, shiftID, production.ShiftAbsence{
+			StaffID: payload.StaffID,
+			Name:    payload.Name,
+			Reason:  payload.Reason,
+			Note:    payload.Note,
+		})
+		if err != nil {
+			if isJSONRequest(r) || strings.Contains(r.Header.Get("Accept"), "application/json") {
+				writeJSONError(w, statusCode, err.Error())
+				return
+			}
+			http.Error(w, err.Error(), statusCode)
+			return
+		}
+		if isJSONRequest(r) || strings.Contains(r.Header.Get("Accept"), "application/json") {
+			writeJSON(w, http.StatusOK, map[string]any{"absences": updated})
+			return
+		}
+		if redir := safeRedirectPath(redirectTarget, ""); strings.HasPrefix(redir, "/batches") || strings.HasPrefix(redir, "/shifts") {
+			http.Redirect(w, r, redir, http.StatusSeeOther)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	handleDeleteShiftAbsence := func(w http.ResponseWriter, r *http.Request) {
+		shiftID, err := parsePathInt64(r, "shiftId")
+		if err != nil {
+			http.Error(w, "Ogiltigt skift-ID", http.StatusBadRequest)
+			return
+		}
+		staffID, err := parsePathInt64(r, "staffId")
+		if err != nil {
+			http.Error(w, "Ogiltigt personal-ID", http.StatusBadRequest)
+			return
+		}
+		if !canManageShiftAbsences(r) {
+			http.Error(w, "Åtkomst nekad — endast Op1 eller administratör kan ändra frånvaro på skift.", http.StatusForbidden)
+			return
+		}
+		if !requireShiftAccess(w, r, pool, shiftID) {
+			return
+		}
+		_ = r.ParseForm()
+		updated, statusCode, err := removeActiveShiftAbsence(r.Context(), pool, shiftID, staffID)
+		if err != nil {
+			if isJSONRequest(r) || strings.Contains(r.Header.Get("Accept"), "application/json") {
+				writeJSONError(w, statusCode, err.Error())
+				return
+			}
+			http.Error(w, err.Error(), statusCode)
+			return
+		}
+		if isJSONRequest(r) || strings.Contains(r.Header.Get("Accept"), "application/json") {
+			writeJSON(w, http.StatusOK, map[string]any{"absences": updated})
+			return
+		}
+		if redir := safeRedirectPath(r.PostForm.Get("redirect"), ""); strings.HasPrefix(redir, "/batches") || strings.HasPrefix(redir, "/shifts") {
+			http.Redirect(w, r, redir, http.StatusSeeOther)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+	mux.HandleFunc("DELETE /shifts/{shiftId}/absences/{staffId}", handleDeleteShiftAbsence)
+	mux.HandleFunc("POST /shifts/{shiftId}/absences/{staffId}/delete", handleDeleteShiftAbsence)
+
+	mux.HandleFunc("GET /shifts/{shiftId}/events", guardShiftAccess(pool, makeShiftEventsHandler(hub, 25*time.Second)))
+}
+
+func respondStopMutation(w http.ResponseWriter, r *http.Request, line string) {
+	if !production.IsValidLine(line) {
+		line = production.DefaultLine
+	}
+	if r.Header.Get("X-Offline-Replay") == "true" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	target := fmt.Sprintf("/batches?line=%s", url.QueryEscape(line))
+	if r.Header.Get("HX-Request") == "true" {
+		w.Header().Set("HX-Redirect", target)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 func makeShiftEventsHandler(hub *events.Hub, heartbeat time.Duration) http.HandlerFunc {
@@ -348,48 +450,13 @@ func makeShiftEventsHandler(hub *events.Hub, heartbeat time.Duration) http.Handl
 			http.Error(w, "Ogiltigt skift-ID", http.StatusBadRequest)
 			return
 		}
-		flusher, ok := w.(http.Flusher)
-		if !ok {
-			http.Error(w, "SSE stöds inte av servern", http.StatusInternalServerError)
-			return
-		}
-
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		w.Header().Set("X-Accel-Buffering", "no")
-
-		ch, unsubscribe := hub.SubscribeShift(shiftID)
-		defer unsubscribe()
-
-		if _, err := fmt.Fprint(w, ": connected\n\n"); err != nil {
-			return
-		}
-		flusher.Flush()
-
-		ticker := time.NewTicker(heartbeat)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-r.Context().Done():
-				return
-			case <-ch:
-				if _, err := fmt.Fprint(w, "event: shift-updated\ndata: refresh\n\n"); err != nil {
-					return
-				}
-				flusher.Flush()
-			case <-ticker.C:
-				if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
-					return
-				}
-				flusher.Flush()
-			}
-		}
+		serveSSETopic(w, r, "shift-updated", heartbeat, func() (<-chan struct{}, func()) {
+			return hub.SubscribeShift(shiftID)
+		})
 	}
 }
 
-func createActiveShift(ctx context.Context, pool *pgxpool.Pool, line, shiftType string, crew production.ShiftCrew, checklist production.ShiftChecklist) (int64, error) {
+func createActiveShift(ctx context.Context, pool *pgxpool.Pool, line, shiftType string, crew production.ShiftCrew, absences []production.ShiftAbsence, checklist production.ShiftChecklist) (int64, error) {
 	now := swedishNow()
 	dateStr := now.Format("2006-01-02")
 	shiftRef := production.BuildShiftRef(line, shiftType, now)
@@ -398,11 +465,15 @@ func createActiveShift(ctx context.Context, pool *pgxpool.Pool, line, shiftType 
 	if checklist.Refractometer == "EJ OK" {
 		brixStatus = "EJ OK"
 	}
+	if absences == nil {
+		absences = []production.ShiftAbsence{}
+	}
 
 	payload := map[string]any{
 		"date":       dateStr,
 		"shift_type": shiftType,
 		"crew":       crew,
+		"absences":   absences,
 		"checklist":  checklist,
 		"brixCalibration": map[string]string{
 			"status":    brixStatus,
@@ -832,19 +903,32 @@ func queryStaffLookup(ctx context.Context, pool *pgxpool.Pool) (map[string]strin
 	return lookup, activeNames, rows.Err()
 }
 
+const shiftSelectSQL = `
+	SELECT
+		id,
+		COALESCE(NULLIF(shift_ref, ''), COALESCE(legacy_id, id::text)),
+		COALESCE(line, ''),
+		COALESCE(shift_team, ''),
+		status,
+		to_char(started_at AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD'),
+		data
+	FROM shifts
+`
+
 func queryActiveShiftForLine(ctx context.Context, pool *pgxpool.Pool, line string, staffMap map[string]string) (*views.ShiftSummary, error) {
-	var id int64
-	err := pool.QueryRow(ctx, `SELECT id FROM shifts WHERE line = $1 AND status = 'active' LIMIT 1`, line).Scan(&id)
+	var s views.ShiftSummary
+	var rawData []byte
+	var startedDate string
+	err := pool.QueryRow(ctx, shiftSelectSQL+` WHERE line = $1 AND status = 'active' LIMIT 1`, line).Scan(
+		&s.ID, &s.ShiftRef, &s.Line, &s.ShiftType, &s.Status, &startedDate, &rawData,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	s, err := queryShiftByID(ctx, pool, id, staffMap)
-	if err != nil {
-		return nil, err
-	}
+	populateShiftFromJSON(&s, startedDate, rawData, staffMap)
 	return &s, nil
 }
 
@@ -852,24 +936,18 @@ func queryShiftByID(ctx context.Context, pool *pgxpool.Pool, shiftID int64, staf
 	var s views.ShiftSummary
 	var rawData []byte
 	var startedDate string
-	err := pool.QueryRow(
-		ctx,
-		`SELECT
-			id,
-			COALESCE(NULLIF(shift_ref, ''), COALESCE(legacy_id, id::text)),
-			COALESCE(line, ''),
-			COALESCE(shift_team, ''),
-			status,
-			to_char(started_at AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD'),
-			data
-		 FROM shifts
-		 WHERE id = $1`,
-		shiftID,
-	).Scan(&s.ID, &s.ShiftRef, &s.Line, &s.ShiftType, &s.Status, &startedDate, &rawData)
+	err := pool.QueryRow(ctx, shiftSelectSQL+` WHERE id = $1`, shiftID).Scan(
+		&s.ID, &s.ShiftRef, &s.Line, &s.ShiftType, &s.Status, &startedDate, &rawData,
+	)
 	if err != nil {
 		return s, err
 	}
 
+	populateShiftFromJSON(&s, startedDate, rawData, staffMap)
+	return s, nil
+}
+
+func populateShiftFromJSON(s *views.ShiftSummary, startedDate string, rawData []byte, staffMap map[string]string) {
 	data := map[string]any{}
 	if len(rawData) > 0 {
 		_ = json.Unmarshal(rawData, &data)
@@ -882,26 +960,16 @@ func queryShiftByID(ctx context.Context, pool *pgxpool.Pool, shiftID int64, staf
 		s.Line = strField(data, "Line")
 	}
 	s.Crew = extractShiftCrew(data, staffMap)
+	s.Absences = extractShiftAbsences(data)
 	s.Checklist = extractShiftChecklist(data)
 	s.BrixCal = extractBrixCal(data, s.Crew.P01)
 	s.Comment = strField(data, "comment")
-	return s, nil
 }
 
 func queryRecentShifts(ctx context.Context, pool *pgxpool.Pool, staffMap map[string]string) ([]views.ShiftSummary, error) {
 	rows, err := pool.Query(
 		ctx,
-		`SELECT
-			id,
-			COALESCE(NULLIF(shift_ref, ''), COALESCE(legacy_id, id::text)),
-			COALESCE(line, ''),
-			COALESCE(shift_team, ''),
-			status,
-			to_char(started_at AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD'),
-			data
-		 FROM shifts
-		 ORDER BY (status = 'active') DESC, started_at DESC, COALESCE(data->>'Date', '') DESC, id DESC
-		 LIMIT 20`,
+		shiftSelectSQL+` ORDER BY (status = 'active') DESC, started_at DESC, COALESCE(data->>'Date', '') DESC, id DESC LIMIT 20`,
 	)
 	if err != nil {
 		return nil, err
@@ -916,17 +984,7 @@ func queryRecentShifts(ctx context.Context, pool *pgxpool.Pool, staffMap map[str
 		if err := rows.Scan(&s.ID, &s.ShiftRef, &s.Line, &s.ShiftType, &s.Status, &startedDate, &rawData); err != nil {
 			return nil, err
 		}
-		data := map[string]any{}
-		if len(rawData) > 0 {
-			_ = json.Unmarshal(rawData, &data)
-		}
-		s.Date = firstNonEmpty(strField(data, "date"), strField(data, "Date"), startedDate)
-		if s.ShiftType == "" {
-			s.ShiftType = firstNonEmpty(strField(data, "shift_type"), strField(data, "Shift_Type"))
-		}
-		s.Crew = extractShiftCrew(data, staffMap)
-		s.Checklist = extractShiftChecklist(data)
-		s.BrixCal = extractBrixCal(data, s.Crew.P01)
+		populateShiftFromJSON(&s, startedDate, rawData, staffMap)
 		list = append(list, s)
 	}
 	return list, rows.Err()
@@ -1134,50 +1192,158 @@ func extractBrixCal(data map[string]any, fallbackSign string) views.BrixCalibrat
 	}
 }
 
-func normalizeOkValue(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "1", "ok", "true", "ja":
-		return "OK"
-	case "0", "ej ok", "ej_ok", "false", "nej":
-		return "EJ OK"
-	default:
-		return ""
+func extractShiftAbsences(data map[string]any) []production.ShiftAbsence {
+	raw, ok := data["absences"]
+	if !ok || raw == nil {
+		return []production.ShiftAbsence{}
 	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return []production.ShiftAbsence{}
+	}
+	var out []production.ShiftAbsence
+	if err := json.Unmarshal(b, &out); err != nil || out == nil {
+		return []production.ShiftAbsence{}
+	}
+	return out
 }
 
-func strField(m map[string]any, key string) string {
-	if m == nil {
-		return ""
+func canManageShiftAbsences(r *http.Request) bool {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok || u == nil {
+		return false
 	}
-	v, ok := m[key]
-	if !ok || v == nil {
-		return ""
-	}
-	return strings.TrimSpace(fmt.Sprintf("%v", v))
+	return u.IsAdminUser() || strings.EqualFold(strings.TrimSpace(u.Role), "op1")
 }
 
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
+func formatAbsencesSummary(ctx context.Context, q dbQuerier, absences []production.ShiftAbsence) string {
+	if len(absences) == 0 {
+		return ""
+	}
+	labels := map[string]string{}
+	if opts, err := ListLookupOptions(ctx, q, lookupCategoryAbsenceReason); err == nil {
+		for _, o := range opts {
+			labels[o.Code] = o.Label
 		}
 	}
-	return ""
+	parts := make([]string, 0, len(absences))
+	for _, a := range absences {
+		lbl := firstNonEmpty(labels[a.Reason], a.Reason)
+		if lbl != "" {
+			parts = append(parts, fmt.Sprintf("%s (%s)", a.Name, lbl))
+		} else {
+			parts = append(parts, a.Name)
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
-func nullableStr(s string) *string {
-	t := strings.TrimSpace(s)
-	if t == "" {
-		return nil
+func upsertActiveShiftAbsence(ctx context.Context, pool *pgxpool.Pool, shiftID int64, entry production.ShiftAbsence) ([]production.ShiftAbsence, int, error) {
+	entry.Reason = strings.ToLower(strings.TrimSpace(entry.Reason))
+	entry.Note = strings.TrimSpace(entry.Note)
+	entry.Name = strings.TrimSpace(entry.Name)
+	if entry.Reason == "" {
+		return nil, http.StatusBadRequest, errors.New("frånvaroorsak krävs")
 	}
-	return &t
+	if _, err := lookupOptionLabel(ctx, pool, lookupCategoryAbsenceReason, entry.Reason); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, http.StatusBadRequest, fmt.Errorf("ogiltig frånvaroorsak: %q", entry.Reason)
+		}
+		return nil, http.StatusInternalServerError, fmt.Errorf("validate absence reason: %w", err)
+	}
+	if entry.StaffID > 0 && entry.Name == "" {
+		if err := pool.QueryRow(ctx, `SELECT name FROM staff WHERE id = $1`, entry.StaffID).Scan(&entry.Name); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, http.StatusNotFound, errors.New("anställd hittades inte")
+			}
+			return nil, http.StatusInternalServerError, fmt.Errorf("lookup staff %d: %w", entry.StaffID, err)
+		}
+	}
+	if entry.Name == "" {
+		return nil, http.StatusBadRequest, errors.New("staff_id eller namn krävs")
+	}
+
+	var status string
+	var raw []byte
+	if err := pool.QueryRow(ctx, `SELECT status, data FROM shifts WHERE id = $1`, shiftID).Scan(&status, &raw); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, http.StatusNotFound, errors.New("skift hittades inte")
+		}
+		return nil, http.StatusInternalServerError, err
+	}
+	if status != "active" {
+		return nil, http.StatusConflict, errors.New("kan endast ändra frånvaro på ett aktivt skift")
+	}
+
+	data := map[string]any{}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &data)
+	}
+	absences := extractShiftAbsences(data)
+	replaced := false
+	for i := range absences {
+		if entry.StaffID > 0 && absences[i].StaffID == entry.StaffID {
+			absences[i] = entry
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		absences = append(absences, entry)
+	}
+	data["absences"] = absences
+
+	crew := extractShiftCrew(data, nil)
+	crew.Absent = formatAbsencesSummary(ctx, pool, absences)
+	data["crew"] = crew
+
+	updatedJSON, err := json.Marshal(data)
+	if err != nil {
+		return nil, http.StatusInternalServerError, fmt.Errorf("marshal shift absences: %w", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE shifts SET data = $2::jsonb WHERE id = $1`, shiftID, string(updatedJSON)); err != nil {
+		return nil, http.StatusInternalServerError, fmt.Errorf("save shift absences: %w", err)
+	}
+	return absences, http.StatusOK, nil
 }
 
-func parsePathInt64(r *http.Request, name string) (int64, error) {
-	raw := r.PathValue(name)
-	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || id <= 0 {
-		return 0, fmt.Errorf("invalid %s: %q", name, raw)
+func removeActiveShiftAbsence(ctx context.Context, pool *pgxpool.Pool, shiftID, staffID int64) ([]production.ShiftAbsence, int, error) {
+	var status string
+	var raw []byte
+	if err := pool.QueryRow(ctx, `SELECT status, data FROM shifts WHERE id = $1`, shiftID).Scan(&status, &raw); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, http.StatusNotFound, errors.New("skift hittades inte")
+		}
+		return nil, http.StatusInternalServerError, err
 	}
-	return id, nil
+	if status != "active" {
+		return nil, http.StatusConflict, errors.New("kan endast ändra frånvaro på ett aktivt skift")
+	}
+
+	data := map[string]any{}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &data)
+	}
+	existing := extractShiftAbsences(data)
+	filtered := make([]production.ShiftAbsence, 0, len(existing))
+	for _, a := range existing {
+		if a.StaffID == staffID {
+			continue
+		}
+		filtered = append(filtered, a)
+	}
+	data["absences"] = filtered
+
+	crew := extractShiftCrew(data, nil)
+	crew.Absent = formatAbsencesSummary(ctx, pool, filtered)
+	data["crew"] = crew
+
+	updatedJSON, err := json.Marshal(data)
+	if err != nil {
+		return nil, http.StatusInternalServerError, fmt.Errorf("marshal shift absences: %w", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE shifts SET data = $2::jsonb WHERE id = $1`, shiftID, string(updatedJSON)); err != nil {
+		return nil, http.StatusInternalServerError, fmt.Errorf("save shift absences: %w", err)
+	}
+	return filtered, http.StatusOK, nil
 }

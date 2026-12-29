@@ -4,12 +4,11 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --format=esm --minify --outfile=../static/js/components.js"
+    "build": "esbuild src/index.ts --bundle --splitting --format=esm --minify --outdir=../static/js --entry-names=components"
   },
   "dependencies": {
     "html5-qrcode": "^2.3.8",
-    "lit": "^3.3.0",
-    "sortablejs": "1.15.6"
+    "lit": "^3.3.0"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",

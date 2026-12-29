@@ -12,16 +12,26 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"substrum/internal/format"
 	"substrum/internal/production"
 	"substrum/views"
 )
 
+type cachedDocTemplate struct {
+	modTime time.Time
+	tmpl    *template.Template
+}
+
 type documentRenderer struct {
-	dir string
+	dir   string
+	mu    sync.RWMutex
+	cache map[string]cachedDocTemplate
 }
 
 type kvaDocumentData struct {
@@ -39,7 +49,10 @@ func newDocumentRenderer(dir string) *documentRenderer {
 	if strings.TrimSpace(dir) == "" {
 		dir = resolveDocTemplatesDir()
 	}
-	return &documentRenderer{dir: dir}
+	return &documentRenderer{
+		dir:   dir,
+		cache: make(map[string]cachedDocTemplate),
+	}
 }
 
 func resolveDocTemplatesDir() string {
@@ -58,126 +71,89 @@ func resolveDocTemplatesDir() string {
 	return candidates[0]
 }
 
-func docTemplateFuncs() template.FuncMap {
-	return template.FuncMap{
-		"valOrDash": func(v string) string {
-			if strings.TrimSpace(v) == "" {
-				return "–"
-			}
-			return v
-		},
-		"batchStatusLabel": func(status string) string {
-			switch status {
-			case "active":
-				return "Pågående"
-			case "completed":
-				return "Slutförd"
-			case "archived":
-				return "Arkiverad"
-			default:
-				return status
-			}
-		},
-		"isEjOk": func(v string) bool {
-			return v == "EJ OK" || v == "Ej OK"
-		},
-		"okSelectClass": func(v string) string {
-			if v == "EJ OK" || v == "Ej OK" {
-				return "cell-control--fail"
-			}
-			if v == "OK" {
-				return "cell-control--ok"
-			}
+var sharedDocTemplateFuncs = template.FuncMap{
+	"valOrDash":        format.ValOrDash,
+	"batchStatusLabel": production.BatchStatusLabel,
+	"isEjOk": func(v string) bool {
+		return v == "EJ OK" || v == "Ej OK"
+	},
+	"okSelectClass": func(v string) string {
+		if v == "EJ OK" || v == "Ej OK" {
+			return "cell-control--fail"
+		}
+		if v == "OK" {
+			return "cell-control--ok"
+		}
+		return ""
+	},
+	"lineHeading":     production.LineHeading,
+	"formatSlashDate": format.FormatSlashDate,
+	"formatIntSV":     format.FormatIntSV,
+	"canDiscrepancies": func(b views.BatchDetail) canDiscrepancyView {
+		stopCount, _ := strconv.Atoi(strings.TrimSpace(b.StopCount))
+		if stopCount == 0 {
+			stopCount, _ = strconv.Atoi(strings.TrimSpace(b.ProducedUnits))
+		}
+		empPal, _ := strconv.Atoi(strings.TrimSpace(b.EmptiesPallets))
+		empLay, _ := strconv.Atoi(strings.TrimSpace(b.EmptiesLayers))
+		prodPal, _ := strconv.Atoi(strings.TrimSpace(b.ProductPallets))
+		prodDfps, _ := strconv.Atoi(strings.TrimSpace(b.ProductDfps))
+		dfpSize := b.BomSnapshot.DFPSize
+		dfpsPerPal := b.BomSnapshot.DFPsPerPallet
+		if dfpSize == 0 {
+			dfpSize = 24
+		}
+		empDiff, prodDiff := production.CalcCanDiscrepancies(
+			stopCount,
+			empPal,
+			empLay,
+			b.EmptiesCansPerLayer,
+			b.EmptiesLayersPerPal,
+			prodPal,
+			prodDfps,
+			dfpSize,
+			dfpsPerPal,
+		)
+		return canDiscrepancyView{
+			EmptiesToDate: empDiff,
+			DateToPallet:  prodDiff,
+		}
+	},
+	"safeDataSVGAttr": func(raw string) template.HTMLAttr {
+		s := strings.TrimSpace(raw)
+		if !strings.HasPrefix(s, "data:image/svg+xml;") {
 			return ""
-		},
-		"lineHeading": func(line string) string {
-			if line == "P01" {
-				return "Tappningsrapport P01 PET-linjen"
-			}
-			return fmt.Sprintf("Tappningsrapport %s Burklinjen", line)
-		},
-		"formatSlashDate": func(iso string) string {
-			s := strings.TrimSpace(iso)
-			if len(s) >= 10 && s[4] == '-' && s[7] == '-' {
-				return fmt.Sprintf("%s / %s / %s", s[8:10], s[5:7], s[0:4])
-			}
-			if s == "" {
-				return "–"
-			}
-			return s
-		},
-		"formatIntSV": func(n int) string {
-			s := strconv.Itoa(n)
-			if len(s) <= 3 {
-				return s
-			}
-			var out []byte
-			neg := false
-			if s[0] == '-' {
-				neg = true
-				s = s[1:]
-			}
-			rem := len(s) % 3
-			if rem > 0 {
-				out = append(out, s[:rem]...)
-			}
-			for i := rem; i < len(s); i += 3 {
-				if len(out) > 0 {
-					out = append(out, ' ')
-				}
-				out = append(out, s[i:i+3]...)
-			}
-			if neg {
-				return "-" + string(out)
-			}
-			return string(out)
-		},
-		"canDiscrepancies": func(b views.BatchDetail) canDiscrepancyView {
-			stopCount, _ := strconv.Atoi(strings.TrimSpace(b.StopCount))
-			if stopCount == 0 {
-				stopCount, _ = strconv.Atoi(strings.TrimSpace(b.ProducedUnits))
-			}
-			empPal, _ := strconv.Atoi(strings.TrimSpace(b.EmptiesPallets))
-			empLay, _ := strconv.Atoi(strings.TrimSpace(b.EmptiesLayers))
-			prodPal, _ := strconv.Atoi(strings.TrimSpace(b.ProductPallets))
-			prodDfps, _ := strconv.Atoi(strings.TrimSpace(b.ProductDfps))
-			dfpSize := b.BomSnapshot.DFPSize
-			dfpsPerPal := b.BomSnapshot.DFPsPerPallet
-			if dfpSize == 0 {
-				dfpSize = 24
-			}
-			empDiff, prodDiff := production.CalcCanDiscrepancies(
-				stopCount,
-				empPal,
-				empLay,
-				b.EmptiesCansPerLayer,
-				b.EmptiesLayersPerPal,
-				prodPal,
-				prodDfps,
-				dfpSize,
-				dfpsPerPal,
-			)
-			return canDiscrepancyView{
-				EmptiesToDate: empDiff,
-				DateToPallet:  prodDiff,
-			}
-		},
-		"safeDataSVGAttr": func(raw string) template.HTMLAttr {
-			s := strings.TrimSpace(raw)
-			if !strings.HasPrefix(s, "data:image/svg+xml;") {
-				return ""
-			}
-			return template.HTMLAttr(`src="` + html.EscapeString(s) + `"`)
-		},
-	}
+		}
+		return template.HTMLAttr(`src="` + html.EscapeString(s) + `"`)
+	},
 }
 
 func (d *documentRenderer) parseTemplate(filename string) (*template.Template, error) {
 	fullPath := filepath.Join(d.dir, filename)
-	tmpl, err := template.New(filename).Funcs(docTemplateFuncs()).ParseFiles(fullPath)
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		return nil, fmt.Errorf("stat document template %s: %w", fullPath, err)
+	}
+	modTime := info.ModTime()
+
+	d.mu.RLock()
+	if cached, ok := d.cache[filename]; ok && cached.modTime.Equal(modTime) {
+		d.mu.RUnlock()
+		return cached.tmpl, nil
+	}
+	d.mu.RUnlock()
+
+	tmpl, err := template.New(filename).Funcs(sharedDocTemplateFuncs).ParseFiles(fullPath)
 	if err != nil {
 		return nil, fmt.Errorf("parse document template %s: %w", fullPath, err)
 	}
+
+	d.mu.Lock()
+	if d.cache == nil {
+		d.cache = make(map[string]cachedDocTemplate)
+	}
+	d.cache[filename] = cachedDocTemplate{modTime: modTime, tmpl: tmpl}
+	d.mu.Unlock()
 	return tmpl, nil
 }
 
@@ -221,6 +197,10 @@ func (d *documentRenderer) renderTapprapportBody(w http.ResponseWriter, data vie
 	return d.render(w, "tapprapport.html", "tapprapport-body", data)
 }
 
+func (d *documentRenderer) renderVeckoprogram(w http.ResponseWriter, data veckoprogramDocumentData) error {
+	return d.render(w, "veckoprogram.html", "", data)
+}
+
 func registerDocumentRoutes(mux *http.ServeMux, pool *pgxpool.Pool, docs *documentRenderer) {
 	// Serve vanilla A4 stylesheet directly from templates/documents/ so layout edits apply immediately without rebuild.
 	mux.HandleFunc("GET /documents/a4-base.css", func(w http.ResponseWriter, r *http.Request) {
@@ -230,11 +210,31 @@ func registerDocumentRoutes(mux *http.ServeMux, pool *pgxpool.Pool, docs *docume
 		http.ServeFile(w, r, cssPath)
 	})
 
+	// Standalone Veckoprogram A4 portrait HTML document (recalculated from planning + settings)
+	mux.HandleFunc("GET /documents/veckoprogram", func(w http.ResponseWriter, r *http.Request) {
+		line := resolveVeckoprogramLine(r.URL.Query().Get("line"))
+		year, week := resolveISOWeek(r.URL.Query().Get("week"))
+
+		data, err := loadVeckoprogramData(r.Context(), pool, line, year, week, false, "", "")
+		if err != nil {
+			log.Printf("load veckoprogram document (%s %04d-W%02d): %v", line, year, week, err)
+			http.Error(w, "Databasfel vid laddning av veckoprogram", http.StatusInternalServerError)
+			return
+		}
+		if err := docs.renderVeckoprogram(w, buildVeckoprogramDocumentData(data)); err != nil {
+			log.Printf("render veckoprogram document (%s %04d-W%02d): %v", line, year, week, err)
+			http.Error(w, "Kunde inte rendera dokumentet", http.StatusInternalServerError)
+		}
+	})
+
 	// Standalone KVA-03-01 (Kvalitetskontroll) A4 HTML document
 	mux.HandleFunc("GET /documents/kvalitetskontroll/{id}", func(w http.ResponseWriter, r *http.Request) {
 		batchID, err := parseBatchIDPath(r)
 		if err != nil {
 			http.Error(w, "Ogiltigt batch-ID", http.StatusBadRequest)
+			return
+		}
+		if !requireBatchAccess(w, r, pool, batchID) {
 			return
 		}
 		batch, err := queryBatchDetail(r.Context(), pool, batchID)
@@ -275,6 +275,9 @@ func registerDocumentRoutes(mux *http.ServeMux, pool *pgxpool.Pool, docs *docume
 			http.Error(w, "Ogiltigt batch-ID", http.StatusBadRequest)
 			return
 		}
+		if !requireBatchAccess(w, r, pool, batchID) {
+			return
+		}
 		batch, err := queryBatchDetail(r.Context(), pool, batchID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			http.Error(w, "Batch hittades inte", http.StatusNotFound)
@@ -296,6 +299,9 @@ func registerDocumentRoutes(mux *http.ServeMux, pool *pgxpool.Pool, docs *docume
 		batchID, err := parseBatchIDPath(r)
 		if err != nil {
 			http.Error(w, "Ogiltigt batch-ID", http.StatusBadRequest)
+			return
+		}
+		if !requireBatchAccess(w, r, pool, batchID) {
 			return
 		}
 		batch, err := queryBatchDetail(r.Context(), pool, batchID)
@@ -330,6 +336,9 @@ func registerDocumentRoutes(mux *http.ServeMux, pool *pgxpool.Pool, docs *docume
 			http.Error(w, "Ogiltigt skift-ID", http.StatusBadRequest)
 			return
 		}
+		if !requireShiftAccess(w, r, pool, shiftID) {
+			return
+		}
 		data, err := loadTappningsRapportData(r.Context(), pool, shiftID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			http.Error(w, "Skift hittades inte", http.StatusNotFound)
@@ -351,6 +360,9 @@ func registerDocumentRoutes(mux *http.ServeMux, pool *pgxpool.Pool, docs *docume
 		shiftID, err := parsePathInt64(r, "id")
 		if err != nil {
 			http.Error(w, "Ogiltigt skift-ID", http.StatusBadRequest)
+			return
+		}
+		if !requireShiftAccess(w, r, pool, shiftID) {
 			return
 		}
 		data, err := loadTappningsRapportData(r.Context(), pool, shiftID)

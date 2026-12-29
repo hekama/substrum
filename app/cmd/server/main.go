@@ -49,13 +49,9 @@ func main() {
 	log.Println("Connected to PostgreSQL")
 
 	hub := events.NewHub()
-	if err := hub.StartPostgresListener(appCtx, databaseURL); err != nil {
-		log.Fatalf("start PostgreSQL listener: %v", err)
-	}
-
 	broker := events.NewBroker()
-	if err := broker.StartPostgresListener(appCtx, databaseURL); err != nil {
-		log.Fatalf("start PostgreSQL broker listener: %v", err)
+	if err := events.StartUnifiedListener(appCtx, databaseURL, hub, broker); err != nil {
+		log.Fatalf("start PostgreSQL listener: %v", err)
 	}
 
 	port := envOrDefault("PORT", "8080")
@@ -86,13 +82,16 @@ func main() {
 	registerDocumentRoutes(mux, pool, docs)
 	registerArticleRoutes(mux, pool, hub)
 	registerPlanningRoutes(mux, pool, hub)
+	registerVeckoprogramRoutes(mux, pool)
 	registerBatchRoutes(mux, pool, hub, docs)
 	registerStaffRoutes(mux, pool, hub)
 
 	addr := ":" + port
 	server := &http.Server{
-		Addr:    addr,
-		Handler: authSvc.RequireAuth(mux),
+		Addr:              addr,
+		Handler:           authSvc.RequireAuth(mux),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	go func() {

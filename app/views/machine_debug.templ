@@ -58,6 +58,10 @@ templ MachineEventsBridge() {
 
 			var es = new EventSource('/events');
 			window.__substrumMachineES = es;
+			window.addEventListener('pagehide', function () {
+				es.close();
+				window.__substrumMachineEventsBound = false;
+			});
 			es.addEventListener('machine_event', function (evt) {
 				var machineId = '';
 				if (evt && evt.data) {
