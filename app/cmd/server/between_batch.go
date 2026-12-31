@@ -200,6 +200,15 @@ func createAutoBetweenBatchStopTx(
 	if err != nil {
 		return 0, fmt.Errorf("insert auto between-batch stop (%s): %w", line, err)
 	}
+
+	// Trigger event-driven checklists matching this between-batch phase/activity (e.g. rinse_check)
+	if _, err := tx.Exec(
+		ctx,
+		`SELECT spawn_checklists_for_event('between_batch_phase', $1, $2, NULL, $3, jsonb_build_object('phase_code', $4::text, 'activity_code', $5::text))`,
+		line, shiftID, stopID, phase.Code, activity.Code,
+	); err != nil {
+		return 0, fmt.Errorf("spawn checklists for auto between-batch stop (%s): %w", line, err)
+	}
 	return stopID, nil
 }
 
@@ -238,6 +247,7 @@ func updateBetweenBatchStop(ctx context.Context, pool *pgxpool.Pool, line, phase
 	reason := formatBetweenBatchReason(phaseLabel, activityLabel)
 
 	var stopID int64
+	var stopShiftID *int64
 	var startTime string
 	err = tx.QueryRow(
 		ctx,
@@ -261,18 +271,44 @@ func updateBetweenBatchStop(ctx context.Context, pool *pgxpool.Pool, line, phase
 		FROM target
 		WHERE s.id = target.id
 		RETURNING s.id,
+		          s.shift_id,
 		          COALESCE(NULLIF(LEFT(s.extra->>'Start', 5), ''), to_char(s.started_at AT TIME ZONE 'Europe/Stockholm', 'HH24:MI'))`,
 		line,
 		phaseLabel,
 		reason,
 		phaseCode,
 		activityCode,
-	).Scan(&stopID, &startTime)
+	).Scan(&stopID, &stopShiftID, &startTime)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errNoOpenBetweenBatchStop
 	}
 	if err != nil {
 		return nil, fmt.Errorf("update open between-batch stop (%s): %w", line, err)
+	}
+
+	// Clean up untouched open checklists on this stop that no longer match the newly selected phase/activity,
+	// then spawn matching checklists via PostgreSQL's spawn_checklists_for_event().
+	if _, err := tx.Exec(
+		ctx,
+		`DELETE FROM checklists c
+		 USING checklist_templates t
+		 WHERE c.stop_id = $1
+		   AND c.template_id = t.id
+		   AND c.status = 'open'
+		   AND c.responses = '{}'::jsonb
+		   AND t.trigger_event = 'between_batch_phase'
+		   AND NOT (jsonb_build_object('phase_code', $2::text, 'activity_code', $3::text) @> t.trigger_filter)`,
+		stopID, phaseCode, activityCode,
+	); err != nil {
+		return nil, fmt.Errorf("prune stale between-batch checklists (%s): %w", line, err)
+	}
+
+	if _, err := tx.Exec(
+		ctx,
+		`SELECT spawn_checklists_for_event('between_batch_phase', $1, $2, NULL, $3, jsonb_build_object('phase_code', $4::text, 'activity_code', $5::text))`,
+		line, stopShiftID, stopID, phaseCode, activityCode,
+	); err != nil {
+		return nil, fmt.Errorf("spawn checklists for between-batch stop (%s): %w", line, err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -323,6 +359,7 @@ func registerBetweenBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool) {
 		}
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("HX-Trigger", "checklists-updated")
 		if err := views.BetweenBatchSavedBadge(updated.PhaseLabel, updated.ActivityLabel).Render(r.Context(), w); err != nil {
 			log.Printf("render between-batch saved badge (%s): %v", machineID, err)
 		}

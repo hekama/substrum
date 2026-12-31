@@ -57,15 +57,6 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			Warehouse: strings.TrimSpace(r.PostForm.Get("crew_warehouse")),
 			Absent:    strings.TrimSpace(r.PostForm.Get("crew_absent")),
 		}
-		checklist := production.ShiftChecklist{
-			CIPCheck:      normalizeOkValue(r.PostForm.Get("chk_cip")),
-			DesFiller:     normalizeOkValue(r.PostForm.Get("chk_des_filler")),
-			FillLevel:     normalizeOkValue(r.PostForm.Get("chk_fill_level")),
-			DateMarker:    normalizeOkValue(r.PostForm.Get("chk_date_marker")),
-			RinserType:    normalizeOkValue(r.PostForm.Get("chk_rinser_type")),
-			Refractometer: normalizeOkValue(r.PostForm.Get("chk_refractometer")),
-		}
-
 		// Pre-fill & freeze absences from form payload or staff_roster for today's (line, shift_type).
 		var absences []production.ShiftAbsence
 		if rawAbs := strings.TrimSpace(r.PostForm.Get("absences_json")); rawAbs != "" {
@@ -80,13 +71,13 @@ func registerShiftRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 			}
 		}
 
-		if _, err := createActiveShift(r.Context(), pool, line, shiftType, crew, absences, checklist); err != nil {
+		if _, err := createActiveShift(r.Context(), pool, line, shiftType, crew, absences); err != nil {
 			log.Printf("start shift on %s: %v", line, err)
 			http.Error(w, "Kunde inte starta skiftet: "+err.Error(), http.StatusConflict)
 			return
 		}
 
-		http.Redirect(w, r, fmt.Sprintf("/batches?line=%s&msg=%s", url.QueryEscape(line), url.QueryEscape("Skift startat")), http.StatusSeeOther)
+		http.Redirect(w, r, fmt.Sprintf("/batches?line=%s&msg=%s", url.QueryEscape(line), url.QueryEscape("Skift startat — slutför uppstartskontrollen i Checklistor innan första batch")), http.StatusSeeOther)
 	})
 
 	mux.HandleFunc("GET /shifts/{shiftId}", func(w http.ResponseWriter, r *http.Request) {
@@ -456,15 +447,11 @@ func makeShiftEventsHandler(hub *events.Hub, heartbeat time.Duration) http.Handl
 	}
 }
 
-func createActiveShift(ctx context.Context, pool *pgxpool.Pool, line, shiftType string, crew production.ShiftCrew, absences []production.ShiftAbsence, checklist production.ShiftChecklist) (int64, error) {
+func createActiveShift(ctx context.Context, pool *pgxpool.Pool, line, shiftType string, crew production.ShiftCrew, absences []production.ShiftAbsence) (int64, error) {
 	now := swedishNow()
 	dateStr := now.Format("2006-01-02")
 	shiftRef := production.BuildShiftRef(line, shiftType, now)
 
-	brixStatus := "OK"
-	if checklist.Refractometer == "EJ OK" {
-		brixStatus = "EJ OK"
-	}
 	if absences == nil {
 		absences = []production.ShiftAbsence{}
 	}
@@ -474,12 +461,7 @@ func createActiveShift(ctx context.Context, pool *pgxpool.Pool, line, shiftType 
 		"shift_type": shiftType,
 		"crew":       crew,
 		"absences":   absences,
-		"checklist":  checklist,
-		"brixCalibration": map[string]string{
-			"status":    brixStatus,
-			"signature": crew.P01,
-		},
-		"comment": "",
+		"comment":    "",
 	}
 	rawJSON, err := json.Marshal(payload)
 	if err != nil {
@@ -514,6 +496,15 @@ func createActiveShift(ctx context.Context, pool *pgxpool.Pool, line, shiftType 
 	).Scan(&shiftID)
 	if err != nil {
 		return 0, fmt.Errorf("insert shift: %w", err)
+	}
+
+	// Spawn blocking shift_start checklist(s) in PostgreSQL (incl. any shift_type-specific templates).
+	if _, err := tx.Exec(
+		ctx,
+		`SELECT spawn_checklists_for_event('shift_start', $1, $2, NULL, NULL, jsonb_build_object('shift_type', $3::text))`,
+		line, shiftID, shiftType,
+	); err != nil {
+		return 0, fmt.Errorf("spawn shift_start checklists: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -558,35 +549,79 @@ func patchShiftData(ctx context.Context, pool *pgxpool.Pool, shiftID int64, valu
 	}
 	data["crew"] = crew
 
-	chk := extractShiftChecklist(data)
+	// Startup check inline edits from tapprapport.html write directly to checklists (only falling back to
+	// legacy shifts.data->'checklist' for historical pre-migration shifts without a shift_start checklist row).
+	chkPatch := map[string]string{}
 	if values.Has("chk_cip") {
-		chk.CIPCheck = normalizeOkValue(values.Get("chk_cip"))
+		chkPatch["cipCheck"] = normalizeOkValue(values.Get("chk_cip"))
 	}
 	if values.Has("chk_des_filler") {
-		chk.DesFiller = normalizeOkValue(values.Get("chk_des_filler"))
+		chkPatch["desFiller"] = normalizeOkValue(values.Get("chk_des_filler"))
 	}
 	if values.Has("chk_fill_level") {
-		chk.FillLevel = normalizeOkValue(values.Get("chk_fill_level"))
+		chkPatch["fillLevel"] = normalizeOkValue(values.Get("chk_fill_level"))
 	}
 	if values.Has("chk_date_marker") {
-		chk.DateMarker = normalizeOkValue(values.Get("chk_date_marker"))
+		chkPatch["dateMarker"] = normalizeOkValue(values.Get("chk_date_marker"))
 	}
 	if values.Has("chk_rinser_type") {
-		chk.RinserType = normalizeOkValue(values.Get("chk_rinser_type"))
+		chkPatch["rinserType"] = normalizeOkValue(values.Get("chk_rinser_type"))
 	}
 	if values.Has("chk_refractometer") {
-		chk.Refractometer = normalizeOkValue(values.Get("chk_refractometer"))
+		chkPatch["refractometer"] = normalizeOkValue(values.Get("chk_refractometer"))
 	}
-	data["checklist"] = chk
 
-	brixCal := extractBrixCal(data, crew.P01)
-	if values.Has("brix_cal_status") {
-		brixCal.Status = normalizeOkValue(values.Get("brix_cal_status"))
+	if len(chkPatch) > 0 {
+		patchJSON, mErr := json.Marshal(chkPatch)
+		if mErr != nil {
+			return fmt.Errorf("marshal checklist patch: %w", mErr)
+		}
+		tag, err := pool.Exec(
+			ctx,
+			`UPDATE checklists
+			 SET responses = COALESCE(responses, '{}'::jsonb) || $2::jsonb,
+			     updated_at = NOW()
+			 WHERE shift_id = $1 AND category = 'shift_start'`,
+			shiftID, string(patchJSON),
+		)
+		if err != nil {
+			return fmt.Errorf("update shift_start checklist: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			// Historical shift without a checklists row: keep inline A4 editing working via legacy shifts.data->'checklist'.
+			chk := extractShiftChecklist(data)
+			if v, ok := chkPatch["cipCheck"]; ok {
+				chk.CIPCheck = v
+			}
+			if v, ok := chkPatch["desFiller"]; ok {
+				chk.DesFiller = v
+			}
+			if v, ok := chkPatch["fillLevel"]; ok {
+				chk.FillLevel = v
+			}
+			if v, ok := chkPatch["dateMarker"]; ok {
+				chk.DateMarker = v
+			}
+			if v, ok := chkPatch["rinserType"]; ok {
+				chk.RinserType = v
+			}
+			if v, ok := chkPatch["refractometer"]; ok {
+				chk.Refractometer = v
+			}
+			data["checklist"] = chk
+		}
 	}
-	if values.Has("brix_cal_sign") {
-		brixCal.Signature = strings.TrimSpace(values.Get("brix_cal_sign"))
+
+	if values.Has("brix_cal_status") || values.Has("brix_cal_sign") {
+		brixCal := extractBrixCal(data, crew.P01)
+		if values.Has("brix_cal_status") {
+			brixCal.Status = normalizeOkValue(values.Get("brix_cal_status"))
+		}
+		if values.Has("brix_cal_sign") {
+			brixCal.Signature = strings.TrimSpace(values.Get("brix_cal_sign"))
+		}
+		data["brixCalibration"] = brixCal
 	}
-	data["brixCalibration"] = brixCal
 
 	updated, err := json.Marshal(data)
 	if err != nil {
@@ -905,22 +940,31 @@ func queryStaffLookup(ctx context.Context, pool *pgxpool.Pool) (map[string]strin
 
 const shiftSelectSQL = `
 	SELECT
-		id,
-		COALESCE(NULLIF(shift_ref, ''), COALESCE(legacy_id, id::text)),
-		COALESCE(line, ''),
-		COALESCE(shift_team, ''),
-		status,
-		to_char(started_at AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD'),
-		data
-	FROM shifts
+		s.id,
+		COALESCE(NULLIF(s.shift_ref, ''), COALESCE(s.legacy_id, s.id::text)),
+		COALESCE(s.line, ''),
+		COALESCE(s.shift_team, ''),
+		s.status,
+		to_char(s.started_at AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD'),
+		s.data,
+		sc.responses,
+		COALESCE(sc.completed_by, '')
+	FROM shifts s
+	LEFT JOIN LATERAL (
+		SELECT responses, completed_by
+		FROM v_shift_startup_checklist
+		WHERE shift_id = s.id
+		ORDER BY checklist_id DESC
+		LIMIT 1
+	) sc ON TRUE
 `
 
 func queryActiveShiftForLine(ctx context.Context, pool *pgxpool.Pool, line string, staffMap map[string]string) (*views.ShiftSummary, error) {
 	var s views.ShiftSummary
-	var rawData []byte
-	var startedDate string
-	err := pool.QueryRow(ctx, shiftSelectSQL+` WHERE line = $1 AND status = 'active' LIMIT 1`, line).Scan(
-		&s.ID, &s.ShiftRef, &s.Line, &s.ShiftType, &s.Status, &startedDate, &rawData,
+	var rawData, startupResp []byte
+	var startedDate, startupBy string
+	err := pool.QueryRow(ctx, shiftSelectSQL+` WHERE s.line = $1 AND s.status = 'active' LIMIT 1`, line).Scan(
+		&s.ID, &s.ShiftRef, &s.Line, &s.ShiftType, &s.Status, &startedDate, &rawData, &startupResp, &startupBy,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -928,26 +972,26 @@ func queryActiveShiftForLine(ctx context.Context, pool *pgxpool.Pool, line strin
 	if err != nil {
 		return nil, err
 	}
-	populateShiftFromJSON(&s, startedDate, rawData, staffMap)
+	populateShiftFromJSON(&s, startedDate, rawData, startupResp, startupBy, staffMap)
 	return &s, nil
 }
 
 func queryShiftByID(ctx context.Context, pool *pgxpool.Pool, shiftID int64, staffMap map[string]string) (views.ShiftSummary, error) {
 	var s views.ShiftSummary
-	var rawData []byte
-	var startedDate string
-	err := pool.QueryRow(ctx, shiftSelectSQL+` WHERE id = $1`, shiftID).Scan(
-		&s.ID, &s.ShiftRef, &s.Line, &s.ShiftType, &s.Status, &startedDate, &rawData,
+	var rawData, startupResp []byte
+	var startedDate, startupBy string
+	err := pool.QueryRow(ctx, shiftSelectSQL+` WHERE s.id = $1`, shiftID).Scan(
+		&s.ID, &s.ShiftRef, &s.Line, &s.ShiftType, &s.Status, &startedDate, &rawData, &startupResp, &startupBy,
 	)
 	if err != nil {
 		return s, err
 	}
 
-	populateShiftFromJSON(&s, startedDate, rawData, staffMap)
+	populateShiftFromJSON(&s, startedDate, rawData, startupResp, startupBy, staffMap)
 	return s, nil
 }
 
-func populateShiftFromJSON(s *views.ShiftSummary, startedDate string, rawData []byte, staffMap map[string]string) {
+func populateShiftFromJSON(s *views.ShiftSummary, startedDate string, rawData, startupChecklistResp []byte, startupCompletedBy string, staffMap map[string]string) {
 	data := map[string]any{}
 	if len(rawData) > 0 {
 		_ = json.Unmarshal(rawData, &data)
@@ -961,15 +1005,62 @@ func populateShiftFromJSON(s *views.ShiftSummary, startedDate string, rawData []
 	}
 	s.Crew = extractShiftCrew(data, staffMap)
 	s.Absences = extractShiftAbsences(data)
-	s.Checklist = extractShiftChecklist(data)
-	s.BrixCal = extractBrixCal(data, s.Crew.P01)
+	s.Checklist = extractShiftChecklistWithFallback(startupChecklistResp, data)
+	s.BrixCal = extractBrixCal(data, firstNonEmpty(startupCompletedBy, s.Crew.P01))
+	if s.BrixCal.Status == "" && s.Checklist.Refractometer != "" {
+		s.BrixCal.Status = s.Checklist.Refractometer
+	}
 	s.Comment = strField(data, "comment")
+}
+
+// checklistRespLookup reads a value from a checklist responses map using exact key first, then case-insensitive fallback.
+func checklistRespLookup(resp map[string]any, keys ...string) string {
+	if len(resp) == 0 {
+		return ""
+	}
+	for _, k := range keys {
+		if v := strField(resp, k); v != "" {
+			return v
+		}
+	}
+	for _, k := range keys {
+		lk := strings.ToLower(k)
+		for rk, rv := range resp {
+			if strings.ToLower(rk) == lk {
+				if s := strings.TrimSpace(fmt.Sprintf("%v", rv)); s != "" && s != "<nil>" {
+					return s
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// extractShiftChecklistWithFallback reads startup checks from v_shift_startup_checklist.responses
+// first, falling back to legacy shifts.data->'checklist' for historical shifts.
+func extractShiftChecklistWithFallback(startupResp []byte, shiftData map[string]any) production.ShiftChecklist {
+	legacy := extractShiftChecklist(shiftData)
+	if len(startupResp) <= 2 {
+		return legacy
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(startupResp, &resp); err != nil || len(resp) == 0 {
+		return legacy
+	}
+	return production.ShiftChecklist{
+		CIPCheck:      firstNonEmpty(checklistRespLookup(resp, "cipCheck"), legacy.CIPCheck),
+		DesFiller:     firstNonEmpty(checklistRespLookup(resp, "desFiller"), legacy.DesFiller),
+		FillLevel:     firstNonEmpty(checklistRespLookup(resp, "fillLevel"), legacy.FillLevel),
+		DateMarker:    firstNonEmpty(checklistRespLookup(resp, "dateMarker"), legacy.DateMarker),
+		RinserType:    firstNonEmpty(checklistRespLookup(resp, "rinserType"), legacy.RinserType),
+		Refractometer: firstNonEmpty(checklistRespLookup(resp, "refractometer"), legacy.Refractometer),
+	}
 }
 
 func queryRecentShifts(ctx context.Context, pool *pgxpool.Pool, staffMap map[string]string) ([]views.ShiftSummary, error) {
 	rows, err := pool.Query(
 		ctx,
-		shiftSelectSQL+` ORDER BY (status = 'active') DESC, started_at DESC, COALESCE(data->>'Date', '') DESC, id DESC LIMIT 20`,
+		shiftSelectSQL+` ORDER BY (s.status = 'active') DESC, s.started_at DESC, COALESCE(s.data->>'Date', '') DESC, s.id DESC LIMIT 20`,
 	)
 	if err != nil {
 		return nil, err
@@ -979,12 +1070,12 @@ func queryRecentShifts(ctx context.Context, pool *pgxpool.Pool, staffMap map[str
 	var list []views.ShiftSummary
 	for rows.Next() {
 		var s views.ShiftSummary
-		var rawData []byte
-		var startedDate string
-		if err := rows.Scan(&s.ID, &s.ShiftRef, &s.Line, &s.ShiftType, &s.Status, &startedDate, &rawData); err != nil {
+		var rawData, startupResp []byte
+		var startedDate, startupBy string
+		if err := rows.Scan(&s.ID, &s.ShiftRef, &s.Line, &s.ShiftType, &s.Status, &startedDate, &rawData, &startupResp, &startupBy); err != nil {
 			return nil, err
 		}
-		populateShiftFromJSON(&s, startedDate, rawData, staffMap)
+		populateShiftFromJSON(&s, startedDate, rawData, startupResp, startupBy, staffMap)
 		list = append(list, s)
 	}
 	return list, rows.Err()

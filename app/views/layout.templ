@@ -28,6 +28,8 @@ func activeNavLabel(activeNav string) string {
 		return "Batchlogg"
 	case "staff":
 		return "Schema"
+	case "checklists":
+		return "Checklistor"
 	case "live-test":
 		return "Live-test"
 	default:
@@ -93,6 +95,9 @@ templ LayoutWithContext(title string, activeNav string, contextLabel string, con
 							<a href="/veckoprogram" class={ navLinkClass(activeNav == "veckoprogram") }>Veckoprogram</a>
 							<a href="/batches" class={ navLinkClass(activeNav == "batches") }>Batchlogg</a>
 							<a href="/staff" class={ navLinkClass(activeNav == "staff") }>Schema</a>
+							if loggedIn && currentUser.IsAdminUser() {
+								<a href="/checklists" class={ navLinkClass(activeNav == "checklists") }>Checklistor</a>
+							}
 						}
 						if contextMenu != nil {
 							<button
@@ -241,6 +246,15 @@ templ LayoutWithContext(title string, activeNav string, contextLabel string, con
 									</svg>
 									Schema
 								</a>
+								if loggedIn && currentUser.IsAdminUser() {
+									<a href="/checklists" @click="menuOpen = false" class={ mobileNavLinkClass(activeNav == "checklists") }>
+										<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+											<path d="M9 11l3 3L22 4"></path>
+											<path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+										</svg>
+										Checklistor
+									</a>
+								}
 							}
 							<button
 								type="button"

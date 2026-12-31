@@ -85,6 +85,7 @@ func main() {
 	registerVeckoprogramRoutes(mux, pool)
 	registerBatchRoutes(mux, pool, hub, docs)
 	registerStaffRoutes(mux, pool, hub)
+	registerChecklistRoutes(mux, pool)
 
 	addr := ":" + port
 	server := &http.Server{

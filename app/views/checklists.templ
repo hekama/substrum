@@ -1,0 +1,1418 @@
+package views
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"substrum/internal/production"
+)
+
+func checklistAdminTabClass(active bool) string {
+	if active {
+		return "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-sm"
+	}
+	return "inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-800"
+}
+
+func checklistEditorInitJSON(t *ChecklistTemplateView) string {
+	type initPayload struct {
+		TriggerEvent       string             `json:"triggerEvent"`
+		FilterShiftType    string             `json:"filterShiftType"`
+		FilterActivityCode string             `json:"filterActivityCode"`
+		FilterPhaseCode    string             `json:"filterPhaseCode"`
+		FilterBrand        string             `json:"filterBrand"`
+		FilterBancoArt     string             `json:"filterBancoArt"`
+		Items              []ChecklistItemDef `json:"items"`
+	}
+	p := initPayload{
+		TriggerEvent: "shift_start",
+		Items: []ChecklistItemDef{
+			{Key: "", Label: "", Section: "", Type: "ok_nok", Required: true},
+		},
+	}
+	if t != nil {
+		p.TriggerEvent = t.TriggerEvent
+		p.FilterShiftType = t.FilterShiftType
+		p.FilterActivityCode = t.FilterActivityCode
+		p.FilterPhaseCode = t.FilterPhaseCode
+		p.FilterBrand = t.FilterBrand
+		p.FilterBancoArt = t.FilterBancoArt
+		if len(t.Items) > 0 {
+			p.Items = t.Items
+		}
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return `{"triggerEvent":"shift_start","items":[{"key":"","label":"","section":"","type":"ok_nok","required":true}]}`
+	}
+	// Escape </script> defensively
+	return strings.ReplaceAll(string(raw), "</", `<\/`)
+}
+
+func formatFloatPtr(v *float64) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.FormatFloat(*v, 'f', -1, 64)
+}
+
+func checklistRangeHint(it ChecklistItemDef) string {
+	if it.Type != "number" {
+		return ""
+	}
+	var parts []string
+	if it.Min != nil && it.Max != nil {
+		parts = append(parts, fmt.Sprintf("%s–%s", formatFloatPtr(it.Min), formatFloatPtr(it.Max)))
+	} else if it.Min != nil {
+		parts = append(parts, fmt.Sprintf(">= %s", formatFloatPtr(it.Min)))
+	} else if it.Max != nil {
+		parts = append(parts, fmt.Sprintf("<= %s", formatFloatPtr(it.Max)))
+	}
+	if it.Unit != "" {
+		parts = append(parts, it.Unit)
+	}
+	return strings.Join(parts, " ")
+}
+
+templ checklistBuilderScript() {
+	<script>
+		window.substrumChecklistBuilder = function(initScriptId) {
+			return {
+				triggerEvent: 'shift_start',
+				filterShiftType: '',
+				filterActivityCode: '',
+				filterPhaseCode: '',
+				filterBrand: '',
+				filterBancoArt: '',
+				items: [],
+				init() {
+					const el = document.getElementById(initScriptId);
+					if (el) {
+						try {
+							const cfg = JSON.parse(el.textContent || '{}');
+							if (cfg.triggerEvent) this.triggerEvent = cfg.triggerEvent;
+							this.filterShiftType = cfg.filterShiftType || '';
+							this.filterActivityCode = cfg.filterActivityCode || '';
+							this.filterPhaseCode = cfg.filterPhaseCode || '';
+							this.filterBrand = cfg.filterBrand || '';
+							this.filterBancoArt = cfg.filterBancoArt || '';
+							if (Array.isArray(cfg.items) && cfg.items.length > 0) {
+								this.items = cfg.items.map(it => ({
+									key: it.key || '',
+									label: it.label || '',
+									section: it.section || '',
+									type: it.type || 'ok_nok',
+									unit: it.unit || '',
+									min: (it.min === null || it.min === undefined) ? '' : String(it.min),
+									max: (it.max === null || it.max === undefined) ? '' : String(it.max),
+									required: it.required !== false,
+								}));
+							}
+						} catch (e) {}
+					}
+					if (this.items.length === 0) {
+						this.addItem('ok_nok');
+					}
+				},
+				addItem(type) {
+					const lastSec = this.items.length > 0 ? (this.items[this.items.length - 1].section || '') : '';
+					this.items.push({
+						key: '',
+						label: '',
+						section: lastSec,
+						type: type || 'ok_nok',
+						unit: type === 'number' ? 'RLU' : '',
+						min: type === 'number' ? '0' : '',
+						max: type === 'number' ? '30' : '',
+						required: true,
+					});
+				},
+				duplicateItem(idx) {
+					const src = this.items[idx];
+					if (!src) return;
+					this.items.splice(idx + 1, 0, {
+						key: '',
+						label: src.label,
+						section: src.section,
+						type: src.type,
+						unit: src.unit,
+						min: src.min,
+						max: src.max,
+						required: src.required,
+					});
+				},
+				removeItem(idx) {
+					if (this.items.length <= 1) return;
+					this.items.splice(idx, 1);
+				},
+				moveItem(idx, delta) {
+					const target = idx + delta;
+					if (target < 0 || target >= this.items.length) return;
+					const [moved] = this.items.splice(idx, 1);
+					this.items.splice(target, 0, moved);
+				},
+				triggerFilterPreview() {
+					const f = {};
+					if (this.triggerEvent === 'shift_start' && this.filterShiftType) f.shift_type = this.filterShiftType;
+					if (this.triggerEvent === 'between_batch_phase') {
+						if (this.filterActivityCode) f.activity_code = this.filterActivityCode;
+						if (this.filterPhaseCode) f.phase_code = this.filterPhaseCode;
+					}
+					if (this.triggerEvent !== 'manual') {
+						if (this.filterBrand && this.filterBrand.trim()) f.brand = this.filterBrand.trim();
+						if (this.filterBancoArt && this.filterBancoArt.trim()) f.banco_art = this.filterBancoArt.trim();
+					}
+					return JSON.stringify(f);
+				},
+				isA4Key(key) {
+					return ['cipCheck', 'desFiller', 'fillLevel', 'dateMarker', 'rinserType', 'refractometer', 'product_sheet_checked'].includes((key || '').trim());
+				},
+				serializedItems() {
+					const out = this.items.map(it => {
+						const obj = {
+							key: (it.key || '').trim(),
+							label: (it.label || '').trim(),
+							section: (it.section || '').trim(),
+							type: it.type || 'ok_nok',
+							required: !!it.required,
+						};
+						if (obj.type === 'number') {
+							if ((it.unit || '').trim()) obj.unit = it.unit.trim();
+							const minStr = String(it.min ?? '').replace(',', '.').trim();
+							const maxStr = String(it.max ?? '').replace(',', '.').trim();
+							if (minStr !== '' && !Number.isNaN(Number(minStr))) obj.min = Number(minStr);
+							if (maxStr !== '' && !Number.isNaN(Number(maxStr))) obj.max = Number(maxStr);
+						}
+						return obj;
+					});
+					return JSON.stringify(out);
+				}
+			};
+		};
+
+		window.substrumOneOffBuilder = function() {
+			return {
+				mode: 'adhoc',
+				title: 'Slumpmässig ATP-test',
+				category: 'atp',
+				items: [
+					{ key: 'atp_test_1', label: 'ATP-test 1 – Fyllarventil', section: 'ATP-stickprov', type: 'number', unit: 'RLU', min: '0', max: '30', required: true },
+					{ key: 'atp_test_2', label: 'ATP-test 2 – Falschuck / lockmatare', section: 'ATP-stickprov', type: 'number', unit: 'RLU', min: '0', max: '30', required: true },
+					{ key: 'atp_test_3', label: 'ATP-test 3 – Transportbana / sköljzon', section: 'ATP-stickprov', type: 'number', unit: 'RLU', min: '0', max: '30', required: true },
+				],
+				loadPreset(kind) {
+					if (kind === 'atp3') {
+						this.title = 'Slumpmässig ATP-test';
+						this.category = 'atp';
+						this.items = [
+							{ key: 'atp_test_1', label: 'ATP-test 1 – Fyllarventil', section: 'ATP-stickprov', type: 'number', unit: 'RLU', min: '0', max: '30', required: true },
+							{ key: 'atp_test_2', label: 'ATP-test 2 – Falschuck / lockmatare', section: 'ATP-stickprov', type: 'number', unit: 'RLU', min: '0', max: '30', required: true },
+							{ key: 'atp_test_3', label: 'ATP-test 3 – Transportbana / sköljzon', section: 'ATP-stickprov', type: 'number', unit: 'RLU', min: '0', max: '30', required: true },
+						];
+					} else if (kind === 'hygiene') {
+						this.title = 'Extra hygien- & städkontroll';
+						this.category = 'cleaning';
+						this.items = [
+							{ key: 'hygiene_area', label: 'Fyllningszon visuellt ren och torr', section: '', type: 'ok_nok', unit: '', min: '', max: '', required: true },
+							{ key: 'hygiene_drains', label: 'Golvbrunnar rensade', section: '', type: 'ok_nok', unit: '', min: '', max: '', required: true },
+							{ key: 'hygiene_note', label: 'Eventuell kommentar / åtgärd', section: '', type: 'text', unit: '', min: '', max: '', required: false },
+						];
+					} else {
+						this.title = '';
+						this.category = 'adhoc';
+						this.items = [
+							{ key: '', label: '', section: '', type: 'ok_nok', unit: '', min: '', max: '', required: true },
+						];
+					}
+				},
+				addItem(type) {
+					const lastSec = this.items.length > 0 ? (this.items[this.items.length - 1].section || '') : '';
+					this.items.push({
+						key: '',
+						label: '',
+						section: lastSec,
+						type: type || 'ok_nok',
+						unit: type === 'number' ? 'RLU' : '',
+						min: type === 'number' ? '0' : '',
+						max: type === 'number' ? '30' : '',
+						required: true,
+					});
+				},
+				duplicateItem(idx) {
+					const src = this.items[idx];
+					if (!src) return;
+					this.items.splice(idx + 1, 0, {
+						key: '',
+						label: src.label,
+						section: src.section,
+						type: src.type,
+						unit: src.unit,
+						min: src.min,
+						max: src.max,
+						required: src.required,
+					});
+				},
+				removeItem(idx) {
+					if (this.items.length <= 1) return;
+					this.items.splice(idx, 1);
+				},
+				moveItem(idx, delta) {
+					const target = idx + delta;
+					if (target < 0 || target >= this.items.length) return;
+					const [moved] = this.items.splice(idx, 1);
+					this.items.splice(target, 0, moved);
+				},
+				isA4Key(key) {
+					return ['cipCheck', 'desFiller', 'fillLevel', 'dateMarker', 'rinserType', 'refractometer', 'product_sheet_checked'].includes((key || '').trim());
+				},
+				serializedItems() {
+					const out = this.items.map(it => {
+						const obj = {
+							key: (it.key || '').trim(),
+							label: (it.label || '').trim(),
+							section: (it.section || '').trim(),
+							type: it.type || 'ok_nok',
+							required: !!it.required,
+						};
+						if (obj.type === 'number') {
+							if ((it.unit || '').trim()) obj.unit = it.unit.trim();
+							const minStr = String(it.min ?? '').replace(',', '.').trim();
+							const maxStr = String(it.max ?? '').replace(',', '.').trim();
+							if (minStr !== '' && !Number.isNaN(Number(minStr))) obj.min = Number(minStr);
+							if (maxStr !== '' && !Number.isNaN(Number(maxStr))) obj.max = Number(maxStr);
+						}
+						return obj;
+					});
+					return JSON.stringify(out);
+				}
+			};
+		};
+	</script>
+}
+
+templ ChecklistsAdminPage(data ChecklistsAdminData) {
+	@Layout("Checklistor — Admin", "checklists") {
+		@checklistBuilderScript()
+		<div class="space-y-5">
+			<!-- Page Header & Tab Navigation -->
+			<section class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-5 py-4 shadow-sm flex flex-wrap items-center justify-between gap-4">
+				<div>
+					<div class="flex items-center gap-2 flex-wrap">
+						<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-white">Checklistor</h1>
+						<span class="rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">Admin</span>
+					</div>
+					<p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+						Skapa händelsestyrda checklistmallar (t.ex. skiftstart FM, batchstart, kundspecifika krav) och skicka engångskontroller som slumpmässiga ATP-test.
+					</p>
+				</div>
+				<div class="flex items-center gap-1.5 bg-slate-100/80 dark:bg-slate-800/70 p-1 rounded-xl border border-slate-200 dark:border-slate-700/80">
+					<a href="/checklists?tab=templates" class={ checklistAdminTabClass(data.ActiveTab == "templates") }>
+						Mallar ({ strconv.Itoa(len(data.Templates)) })
+					</a>
+					<a href="/checklists?tab=oneoff" class={ checklistAdminTabClass(data.ActiveTab == "oneoff") }>
+						Skicka engångschecklista
+					</a>
+					<a href="/checklists?tab=instances" class={ checklistAdminTabClass(data.ActiveTab == "instances") }>
+						Instanser
+						if data.OpenCount > 0 {
+							<span class="ml-0.5 rounded-full bg-sky-600 text-white px-1.5 py-0.2 text-[10px] font-bold">{ strconv.Itoa(data.OpenCount) }</span>
+						}
+					</a>
+				</div>
+			</section>
+			if data.Flash != "" {
+				<div class="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm font-medium text-emerald-900 dark:text-emerald-200">
+					{ data.Flash }
+				</div>
+			}
+			if data.Error != "" {
+				<div class="rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm font-medium text-rose-900 dark:text-rose-200">
+					{ data.Error }
+				</div>
+			}
+			if len(data.Brands) > 0 {
+				<datalist id="checklist-brands-list">
+					for _, b := range data.Brands {
+						<option value={ b }></option>
+					}
+				</datalist>
+			}
+			if data.ActiveTab == "templates" {
+				@checklistsTemplatesTab(data)
+			} else if data.ActiveTab == "oneoff" {
+				@checklistsOneOffTab(data)
+			} else {
+				@checklistsInstancesTab(data)
+			}
+		</div>
+	}
+}
+
+templ checklistsTemplatesTab(data ChecklistsAdminData) {
+	if data.EditingTemplate != nil || data.ShowNewEditor {
+		@checklistTemplateEditor(data.EditingTemplate, data.Activities, data.Phases)
+	}
+	<section
+		class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden"
+		x-data="{ search: '', triggerFilter: '', showInactive: true }"
+	>
+		<div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-800/40">
+			<div class="flex flex-wrap items-center gap-2.5 flex-1 min-w-[240px]">
+				<input
+					type="search"
+					x-model="search"
+					placeholder="Sök mall eller kod..."
+					class="w-full sm:w-56 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+				/>
+				<select
+					x-model="triggerFilter"
+					class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-800 dark:text-slate-200"
+				>
+					<option value="">Alla triggers</option>
+					<option value="shift_start">Skiftstart</option>
+					<option value="batch_start">Batchstart</option>
+					<option value="between_batch_phase">Mellan batcher (Skölj/CIP)</option>
+					<option value="handover">Skiftöverlämning</option>
+					<option value="manual">Manuell / Engångsmall</option>
+				</select>
+				<label class="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer">
+					<input type="checkbox" x-model="showInactive" class="rounded border-slate-300 dark:border-slate-600"/>
+					Visa inaktiva
+				</label>
+			</div>
+			<a
+				href="/checklists?tab=templates&new=1"
+				class="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 px-3.5 py-2 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white shadow-sm"
+			>
+				<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+					<line x1="12" y1="5" x2="12" y2="19"></line>
+					<line x1="5" y1="12" x2="19" y2="12"></line>
+				</svg>
+				Ny checklistmall
+			</a>
+		</div>
+		<div class="divide-y divide-slate-200 dark:divide-slate-800">
+			for _, t := range data.Templates {
+				<div
+					class="px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/30 transition-colors"
+					data-search={ strings.ToLower(t.Name + " " + t.Code + " " + t.Category + " " + t.FilterBrand + " " + t.FilterBancoArt) }
+					data-trigger={ t.TriggerEvent }
+					data-active={ strconv.FormatBool(t.IsActive) }
+					x-show="(!search || $el.dataset.search.includes(search.toLowerCase())) && (!triggerFilter || $el.dataset.trigger === triggerFilter) && (showInactive || $el.dataset.active === 'true')"
+				>
+					<div class="space-y-1.5 min-w-0">
+						<div class="flex items-center gap-2 flex-wrap">
+							<span class={ "text-sm font-bold", templ.KV("text-slate-900 dark:text-white", t.IsActive), templ.KV("text-slate-400 dark:text-slate-500 line-through", !t.IsActive) }>
+								{ t.Name }
+							</span>
+							<span class="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-slate-600 dark:text-slate-300">{ t.Code }</span>
+							<span class="rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 px-2 py-0.5 text-[11px] font-semibold">
+								{ ChecklistTriggerLabel(t.TriggerEvent) }
+							</span>
+							for _, chip := range ChecklistFilterBadges(t.TriggerFilter, data.Activities, data.Phases) {
+								<span class="rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 px-2 py-0.5 text-[11px] font-semibold">
+									{ chip }
+								</span>
+							}
+							if t.IsBlocking {
+								<span class="rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 px-2 py-0.5 text-[11px] font-bold">Blockerande</span>
+							}
+							if !t.IsActive {
+								<span class="rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 px-2 py-0.5 text-[11px] font-semibold">Inaktiv</span>
+							}
+						</div>
+						<div class="flex items-center gap-3 flex-wrap text-xs text-slate-500 dark:text-slate-400">
+							<span><strong>{ strconv.Itoa(len(t.Items)) }</strong> kontrollpunkter</span>
+							<span>·</span>
+							<span>Kategori: <strong class="text-slate-700 dark:text-slate-300">{ ChecklistCategoryLabel(t.Category) }</strong></span>
+							<span>·</span>
+							<span>Linjer: <span class="font-mono text-slate-700 dark:text-slate-300">{ strings.Join(t.ApplicableLines, ", ") }</span></span>
+							if t.RequiresSign {
+								<span>·</span>
+								<span>Kräver signatur</span>
+							}
+							if t.InstanceCount > 0 {
+								<span>·</span>
+								<span>{ strconv.Itoa(t.InstanceCount) } körningar</span>
+							}
+						</div>
+					</div>
+					<div class="flex items-center gap-1.5 flex-wrap shrink-0">
+						<a
+							href={ templ.SafeURL(fmt.Sprintf("/checklists?tab=templates&edit=%d", t.ID)) }
+							class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+						>
+							Redigera
+						</a>
+						<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/checklists/templates/%d/duplicate", t.ID)) }>
+							<button type="submit" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">
+								Duplicera
+							</button>
+						</form>
+						<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/checklists/templates/%d/toggle", t.ID)) }>
+							<button type="submit" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">
+								if t.IsActive {
+									Inaktivera
+								} else {
+									Aktivera
+								}
+							</button>
+						</form>
+						if t.InstanceCount == 0 {
+							<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/checklists/templates/%d/delete", t.ID)) } onsubmit="return confirm('Ta bort denna checklistmall permanent?')">
+								<button type="submit" class="rounded-lg border border-rose-200 dark:border-rose-800/70 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40">
+									Ta bort
+								</button>
+							</form>
+						}
+					</div>
+				</div>
+			}
+		</div>
+	</section>
+}
+
+templ checklistTemplateEditor(t *ChecklistTemplateView, activities, phases []LookupOption) {
+	{{ isEdit := t != nil }}
+	{{ formAction := "/checklists/templates" }}
+	if isEdit {
+		{{ formAction = fmt.Sprintf("/checklists/templates/%d/update", t.ID) }}
+	}
+	<script type="application/json" id="checklist-editor-init">@templ.Raw(checklistEditorInitJSON(t))</script>
+	<section
+		class="rounded-xl bg-white dark:bg-slate-900 border-2 border-sky-400/80 dark:border-sky-700 shadow-md overflow-hidden"
+		x-data="substrumChecklistBuilder('checklist-editor-init')"
+	>
+		<div class="px-5 py-3.5 bg-sky-50/70 dark:bg-sky-950/30 border-b border-sky-200 dark:border-sky-800/70 flex items-center justify-between gap-3">
+			<div>
+				<h2 class="text-sm font-bold text-slate-900 dark:text-white">
+					if isEdit {
+						Redigera checklistmall: { t.Name }
+					} else {
+						Skapa ny checklistmall
+					}
+				</h2>
+				<p class="text-xs text-slate-500 dark:text-slate-400">
+					Bygg korta eller långa checklistor med sektioner, triggregler och valfria kund-/artikelfilter.
+				</p>
+			</div>
+			<a href="/checklists?tab=templates" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">
+				Avbryt
+			</a>
+		</div>
+		<form method="POST" action={ templ.SafeURL(formAction) } class="p-5 space-y-5">
+			<input type="hidden" name="items_json" :value="serializedItems()"/>
+			<!-- 1. Grunddata -->
+			<div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+				<div>
+					<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Namn *</label>
+					<input
+						type="text"
+						name="name"
+						required
+						value={ func() string { if isEdit { return t.Name }; return "" }() }
+						placeholder="t.ex. Skiftstart FM – Utökad kontroll"
+						class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+					/>
+				</div>
+				<div>
+					<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Kod (unik, auto om tom)</label>
+					<input
+						type="text"
+						name="code"
+						value={ func() string { if isEdit { return t.Code }; return "" }() }
+						placeholder="t.ex. shift_start_fm_long"
+						class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+					/>
+				</div>
+				<div>
+					<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Kategori</label>
+					{{ curCat := "shift_start" }}
+					if isEdit && t.Category != "" {
+						{{ curCat = t.Category }}
+					}
+					<select name="category" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100">
+						<option value="shift_start" selected?={ curCat == "shift_start" }>Skiftstart</option>
+						<option value="batch_start" selected?={ curCat == "batch_start" }>Batchstart</option>
+						<option value="rinse" selected?={ curCat == "rinse" }>Sköljning</option>
+						<option value="cip" selected?={ curCat == "cip" }>CIP</option>
+						<option value="atp" selected?={ curCat == "atp" }>ATP</option>
+						<option value="handover" selected?={ curCat == "handover" }>Överlämning</option>
+						<option value="cleaning" selected?={ curCat == "cleaning" }>Städ &amp; hygien</option>
+						<option value="customer_qa" selected?={ curCat == "customer_qa" }>Kundkrav / QA</option>
+						<option value="adhoc" selected?={ curCat == "adhoc" }>Stickprov / Engångs</option>
+					</select>
+				</div>
+			</div>
+			<!-- 2. Trigger & Villkor -->
+			<div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-4">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<div class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Trigger &amp; villkor</div>
+					<div class="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+						trigger_filter: <span class="rounded bg-slate-200/80 dark:bg-slate-800 px-1.5 py-0.5 text-slate-800 dark:text-slate-200" x-text="triggerFilterPreview()"></span>
+					</div>
+				</div>
+				<div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+					<div>
+						<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">När ska checklistan skapas?</label>
+						<select name="trigger_event" x-model="triggerEvent" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100">
+							<option value="shift_start">Skiftstart</option>
+							<option value="batch_start">Batchstart</option>
+							<option value="between_batch_phase">Mellan batcher (Skölj / CIP)</option>
+							<option value="handover">Skiftöverlämning</option>
+							<option value="manual">Manuell / Engångsmall (triggas ej automatiskt)</option>
+						</select>
+					</div>
+					<!-- Skifttyp-filter vid shift_start -->
+					<div x-show="triggerEvent === 'shift_start'" x-cloak>
+						<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Skifttyp (valfri)</label>
+						<select name="filter_shift_type" x-model="filterShiftType" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100">
+							<option value="">Alla skift (FM, EM, DAG)</option>
+							<option value="FM">Endast FM (06:00–14:30)</option>
+							<option value="EM">Endast EM (14:30–23:00)</option>
+							<option value="DAG">Endast DAG</option>
+						</select>
+					</div>
+					<!-- Aktivitet + Fas vid between_batch_phase -->
+					<div x-show="triggerEvent === 'between_batch_phase'" x-cloak>
+						<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Aktivitet (lookup_options)</label>
+						<select name="filter_activity_code" x-model="filterActivityCode" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100">
+							<option value="">Alla aktiviteter</option>
+							for _, act := range activities {
+								<option value={ act.Code }>{ act.Label } ({ act.Code })</option>
+							}
+						</select>
+					</div>
+					<div x-show="triggerEvent === 'between_batch_phase'" x-cloak>
+						<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Fas (valfri)</label>
+						<select name="filter_phase_code" x-model="filterPhaseCode" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100">
+							<option value="">Alla faser</option>
+							for _, ph := range phases {
+								<option value={ ph.Code }>{ ph.Label } ({ ph.Code })</option>
+							}
+						</select>
+					</div>
+				</div>
+				<!-- Kund- / artikelkrav (förberett för kundspecifika regler & CIP/skölj-matris) -->
+				<div x-show="triggerEvent !== 'manual'" x-cloak class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-200 dark:border-slate-700/70">
+					<div>
+						<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Kund / Varumärke (valfri – för kundspecifika krav)</label>
+						<input
+							type="text"
+							name="filter_brand"
+							x-model="filterBrand"
+							list="checklist-brands-list"
+							placeholder="Lämna tomt för alla kunder, t.ex. Latitude 65"
+							class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+						/>
+					</div>
+					<div>
+						<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Specifikt artikelnummer / BancoArt (valfri)</label>
+						<input
+							type="text"
+							name="filter_banco_art"
+							x-model="filterBancoArt"
+							placeholder="Lämna tomt för alla artiklar, t.ex. 20696"
+							class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100"
+						/>
+					</div>
+				</div>
+				<!-- Linjer & Beteende -->
+				<div class="flex flex-wrap items-center gap-6 pt-2 border-t border-slate-200 dark:border-slate-700/70 text-xs">
+					<div class="flex items-center gap-3">
+						<span class="font-semibold text-slate-700 dark:text-slate-300">Gäller linjer:</span>
+						for _, ln := range production.ValidLines {
+							{{ checked := !isEdit || HasLine(t.ApplicableLines, ln) }}
+							<label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-800 dark:text-slate-200 font-mono">
+								<input type="checkbox" name="applicable_lines" value={ ln } checked?={ checked } class="rounded border-slate-300 dark:border-slate-600"/>
+								{ ln }
+							</label>
+						}
+					</div>
+					<label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-800 dark:text-slate-200">
+						<input type="checkbox" name="is_blocking" checked?={ isEdit && t.IsBlocking } class="rounded border-slate-300 dark:border-slate-600"/>
+						<span class="font-semibold">Blockerande</span>
+					</label>
+					<label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-800 dark:text-slate-200">
+						<input type="checkbox" name="requires_sign" checked?={ !isEdit || t.RequiresSign } class="rounded border-slate-300 dark:border-slate-600"/>
+						<span class="font-semibold">Kräver signatur</span>
+					</label>
+					<label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-800 dark:text-slate-200">
+						<input type="checkbox" name="is_active" checked?={ !isEdit || t.IsActive } class="rounded border-slate-300 dark:border-slate-600"/>
+						<span class="font-semibold">Aktiv</span>
+					</label>
+				</div>
+			</div>
+			<!-- 3. Dynamisk byggare för kontrollpunkter -->
+			@checklistItemsBuilderBlock()
+			<div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+				<a href="/checklists?tab=templates" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+					Avbryt
+				</a>
+				<button type="submit" class="rounded-lg bg-emerald-700 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-800 shadow-sm">
+					if isEdit {
+						Spara ändringar
+					} else {
+						Skapa checklistmall
+					}
+				</button>
+			</div>
+		</form>
+	</section>
+}
+
+// Shared Alpine-powered item builder block used in both Template Editor and One-Off Builder.
+templ checklistItemsBuilderBlock() {
+	<div class="space-y-3">
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<div class="flex items-center gap-2">
+				<span class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Kontrollpunkter</span>
+				<span class="rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-300" x-text="items.length + ' st'"></span>
+			</div>
+			<div class="flex items-center gap-1.5">
+				<button type="button" @click="addItem('ok_nok')" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">
+					+ OK / Ej OK
+				</button>
+				<button type="button" @click="addItem('number')" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">
+					+ Mätvärde
+				</button>
+				<button type="button" @click="addItem('text')" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">
+					+ Fritext
+				</button>
+				<button type="button" @click="addItem('boolean')" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">
+					+ Kryssruta
+				</button>
+			</div>
+		</div>
+		<div class="space-y-2">
+			<template x-for="(item, idx) in items" :key="idx">
+				<div class="rounded-lg border border-slate-200 dark:border-slate-700/90 bg-slate-50/50 dark:bg-slate-950/60 p-3 space-y-2">
+					<div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+						<div class="md:col-span-1 flex items-center gap-1">
+							<span class="inline-flex h-6 w-6 items-center justify-center rounded bg-slate-200 dark:bg-slate-800 font-mono text-[11px] font-bold text-slate-700 dark:text-slate-300" x-text="idx + 1"></span>
+						</div>
+						<div class="md:col-span-2">
+							<input
+								type="text"
+								x-model="item.section"
+								placeholder="Sektion (valfri)"
+								class="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-800 dark:text-slate-200"
+							/>
+						</div>
+						<div class="md:col-span-5 space-y-1">
+							<input
+								type="text"
+								x-model="item.label"
+								required
+								placeholder="Kontrollpunkt, t.ex. ATP fyllarventil eller Hygien kontrollerad"
+								class="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-900 dark:text-slate-100"
+							/>
+							<div x-show="typeof isA4Key === 'function' && isA4Key(item.key)" x-cloak class="flex items-center gap-1.5 text-[10px]">
+								<span class="rounded bg-teal-100 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 px-1.5 py-0.5 font-semibold" title="Nyckeln är kopplad till KVA-03-01 / Tappningsrapport och bevaras automatiskt">A4-kopplad</span>
+								<span class="font-mono text-slate-500 dark:text-slate-400" x-text="item.key"></span>
+							</div>
+						</div>
+						<div class="md:col-span-2">
+							<select x-model="item.type" class="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 text-xs text-slate-800 dark:text-slate-200">
+								<option value="ok_nok">OK / Ej OK</option>
+								<option value="number">Mätvärde</option>
+								<option value="text">Fritext</option>
+								<option value="boolean">Ja / Nej</option>
+							</select>
+						</div>
+						<div class="md:col-span-2 flex items-center justify-end gap-1">
+							<label class="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-400 mr-1 cursor-pointer">
+								<input type="checkbox" x-model="item.required" class="rounded border-slate-300 dark:border-slate-600"/>
+								Krävs
+							</label>
+							<button type="button" @click="moveItem(idx, -1)" :disabled="idx === 0" title="Flytta upp" class="rounded p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-30">
+								<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"></polyline></svg>
+							</button>
+							<button type="button" @click="moveItem(idx, 1)" :disabled="idx === items.length - 1" title="Flytta ner" class="rounded p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-30">
+								<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+							</button>
+							<button type="button" @click="duplicateItem(idx)" title="Duplicera punkt" class="rounded p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800">
+								<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+							</button>
+							<button type="button" @click="removeItem(idx)" :disabled="items.length <= 1" title="Ta bort punkt" class="rounded p-1 text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950/50 disabled:opacity-30">
+								<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+							</button>
+						</div>
+					</div>
+					<!-- Number constraints row -->
+					<div x-show="item.type === 'number'" x-cloak class="grid grid-cols-3 sm:grid-cols-6 gap-2 pl-0 md:pl-8 pt-1">
+						<div class="col-span-1 sm:col-span-2">
+							<input type="text" x-model="item.unit" placeholder="Enhet (t.ex. RLU, °C, °Bx)" class="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs font-mono text-slate-800 dark:text-slate-200"/>
+						</div>
+						<div class="col-span-1 sm:col-span-2">
+							<input type="text" x-model="item.min" placeholder="Min (valfri)" class="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs font-mono text-slate-800 dark:text-slate-200"/>
+						</div>
+						<div class="col-span-1 sm:col-span-2">
+							<input type="text" x-model="item.max" placeholder="Max (valfri)" class="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs font-mono text-slate-800 dark:text-slate-200"/>
+						</div>
+					</div>
+				</div>
+			</template>
+		</div>
+	</div>
+}
+
+templ checklistsOneOffTab(data ChecklistsAdminData) {
+	<section
+		class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden"
+		x-data="substrumOneOffBuilder()"
+	>
+		<div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-wrap items-center justify-between gap-3">
+			<div>
+				<h2 class="text-sm font-bold text-slate-900 dark:text-white">Skicka engångschecklista (One-off)</h2>
+				<p class="text-xs text-slate-500 dark:text-slate-400">
+					Skapa en direkt kontroll på en linje (t.ex. slumpmässig ATP-test med 3 punkter) utan att behöva skapa en återkommande mall.
+				</p>
+			</div>
+			<div class="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 text-xs font-semibold">
+				<button
+					type="button"
+					@click="mode = 'adhoc'"
+					:class="mode === 'adhoc' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 dark:text-slate-300'"
+					class="px-3 py-1.5 rounded-md transition"
+				>
+					Bygg direkt
+				</button>
+				<button
+					type="button"
+					@click="mode = 'from_template'"
+					:class="mode === 'from_template' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 dark:text-slate-300'"
+					class="px-3 py-1.5 rounded-md transition"
+				>
+					Från befintlig mall
+				</button>
+			</div>
+		</div>
+		<form method="POST" action="/checklists/one-off" class="p-5 space-y-5">
+			<input type="hidden" name="mode" :value="mode"/>
+			<input type="hidden" name="items_json" :value="serializedItems()"/>
+			<!-- Mål: Linje + Skift / Batch -->
+			<div class="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-3">
+				<div class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">Mål i produktion</div>
+				<div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+					<div>
+						<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Linje *</label>
+						<select name="line" required class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100">
+							for _, ln := range production.ValidLines {
+								<option value={ ln } selected?={ ln == data.DefaultLine }>{ ln } · { production.LineLabel(ln) }</option>
+							}
+						</select>
+					</div>
+					<div>
+						<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Skift (krävs om ingen batch väljs)</label>
+						<select name="shift_id" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100">
+							<option value="">— Välj skift —</option>
+							for i, sh := range data.Shifts {
+								<option value={ strconv.FormatInt(sh.ID, 10) } selected?={ i == 0 && sh.Active }>{ sh.Label }</option>
+							}
+						</select>
+					</div>
+					<div>
+						<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Batch (valfri)</label>
+						<select name="batch_id" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100">
+							<option value="">— Ingen specifik batch —</option>
+							for _, b := range data.Batches {
+								<option value={ strconv.FormatInt(b.ID, 10) }>{ b.Label }</option>
+							}
+						</select>
+					</div>
+				</div>
+				<div class="flex flex-wrap items-center gap-6 pt-1 text-xs">
+					<label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-800 dark:text-slate-200">
+						<input type="hidden" name="is_blocking_override" value="1"/>
+						<input type="checkbox" name="is_blocking" class="rounded border-slate-300 dark:border-slate-600"/>
+						<span class="font-semibold">Blockerande</span>
+					</label>
+					<label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-800 dark:text-slate-200">
+						<input type="hidden" name="requires_sign_override" value="1"/>
+						<input type="checkbox" name="requires_sign" checked class="rounded border-slate-300 dark:border-slate-600"/>
+						<span class="font-semibold">Kräver signatur</span>
+					</label>
+				</div>
+			</div>
+			<!-- Mode A: Ad-hoc quick builder -->
+			<div x-show="mode === 'adhoc'" class="space-y-4">
+				<div class="flex flex-wrap items-center gap-2">
+					<span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Snabbval:</span>
+					<button type="button" @click="loadPreset('atp3')" class="rounded-full border border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/50 px-3 py-1 text-xs font-semibold text-sky-800 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50">
+						Slumpmässig ATP-test (3 test)
+					</button>
+					<button type="button" @click="loadPreset('hygiene')" class="rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700">
+						Extra hygienkontroll
+					</button>
+					<button type="button" @click="loadPreset('empty')" class="rounded-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1 text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700">
+						Tom lista
+					</button>
+				</div>
+				<div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+					<div class="md:col-span-2">
+						<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Rubrik *</label>
+						<input
+							type="text"
+							name="title"
+							x-model="title"
+							:required="mode === 'adhoc'"
+							placeholder="t.ex. Slumpmässig ATP-test"
+							class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+						/>
+					</div>
+					<div>
+						<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Kategori</label>
+						<select name="category" x-model="category" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100">
+							<option value="atp">ATP</option>
+							<option value="adhoc">Stickprov / Engångs</option>
+							<option value="cleaning">Städ &amp; hygien</option>
+							<option value="customer_qa">Kundkrav / QA</option>
+							<option value="rinse">Sköljning</option>
+							<option value="cip">CIP</option>
+						</select>
+					</div>
+				</div>
+				@checklistItemsBuilderBlock()
+			</div>
+			<!-- Mode B: From existing template -->
+			<div x-show="mode === 'from_template'" x-cloak class="grid grid-cols-1 md:grid-cols-2 gap-4">
+				<div>
+					<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Välj mall *</label>
+					<select name="template_id" :required="mode === 'from_template'" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100">
+						<option value="">— Välj checklistmall —</option>
+						for _, tpl := range data.Templates {
+							<option value={ strconv.FormatInt(tpl.ID, 10) }>{ tpl.Name } ({ strconv.Itoa(len(tpl.Items)) } punkter)</option>
+						}
+					</select>
+				</div>
+				<div>
+					<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Anpassad rubrik (valfri)</label>
+					<input
+						type="text"
+						name="title_override"
+						placeholder="Lämna tomt för mallens standardnamn"
+						class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+					/>
+				</div>
+			</div>
+			<div class="flex justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
+				<button type="submit" class="rounded-lg bg-emerald-700 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-800 shadow-sm">
+					Skapa &amp; skicka engångschecklista
+				</button>
+			</div>
+		</form>
+	</section>
+}
+
+templ checklistsInstancesTab(data ChecklistsAdminData) {
+	<section class="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+		<div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-wrap items-center justify-between gap-2">
+			<div>
+				<h2 class="text-sm font-bold text-slate-900 dark:text-white">Skapade checklist-instanser</h2>
+				<p class="text-xs text-slate-500 dark:text-slate-400">
+					Öppna och nyligen utförda checklistor. Klicka på <strong>Fyll i / Granska</strong> för att testa formuläret och signaturflödet.
+				</p>
+			</div>
+			<a href="/checklists?tab=oneoff" class="rounded-lg bg-slate-900 dark:bg-slate-100 px-3 py-1.5 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
+				+ Skicka engångschecklista
+			</a>
+		</div>
+		if len(data.Instances) == 0 {
+			<div class="px-5 py-10 text-center text-sm text-slate-500 dark:text-slate-400">
+				Inga checklist-instanser ännu. Prova att skicka en engångschecklista under fliken <strong>Skicka engångschecklista</strong>.
+			</div>
+		} else {
+			<div class="divide-y divide-slate-200 dark:divide-slate-800">
+				for _, c := range data.Instances {
+					<div class="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+						<div class="space-y-1 min-w-0">
+							<div class="flex items-center gap-2 flex-wrap">
+								<span class={ "rounded-full px-2 py-0.5 text-[11px] font-bold", ChecklistStatusBadgeClass(c.Status) }>
+									{ ChecklistStatusLabel(c.Status) }
+								</span>
+								<span class="text-sm font-bold text-slate-900 dark:text-white">{ c.Title }</span>
+								<span class="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 dark:text-slate-300">{ c.Line }</span>
+								if c.IsBlocking {
+									<span class="rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 px-2 py-0.5 text-[11px] font-bold">Blockerande</span>
+								}
+								if c.TemplateID == nil {
+									<span class="rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300 px-2 py-0.5 text-[11px] font-semibold">One-off</span>
+								}
+							</div>
+							<div class="flex items-center gap-2.5 flex-wrap text-xs text-slate-500 dark:text-slate-400">
+								<span>#{ strconv.FormatInt(c.ID, 10) }</span>
+								<span>·</span>
+								<span>{ strconv.Itoa(len(c.Items)) } punkter</span>
+								if c.ShiftRef != "" {
+									<span>·</span>
+									<span class="font-mono">Skift { c.ShiftRef }</span>
+								}
+								if c.BatchNumber != "" {
+									<span>·</span>
+									<span class="font-mono">Batch { c.BatchNumber }</span>
+								}
+								<span>·</span>
+								<span>Skapad { c.CreatedAt }</span>
+								if c.CompletedAt != "" {
+									<span>·</span>
+									<span>Klar { c.CompletedAt } ({ c.CompletedBy })</span>
+								}
+							</div>
+						</div>
+						<div class="flex items-center gap-1.5 shrink-0">
+							<button
+								type="button"
+								hx-get={ fmt.Sprintf("/checklists/instances/%d/modal", c.ID) }
+								hx-target="#modal-root"
+								hx-swap="innerHTML"
+								class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+							>
+								if c.Status == "open" {
+									Fyll i
+								} else {
+									Granska
+								}
+							</button>
+							<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/checklists/instances/%d/delete", c.ID)) } onsubmit="return confirm('Radera denna checklist-instans?')">
+								<button type="submit" class="rounded-lg border border-rose-200 dark:border-rose-800/70 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40">
+									Radera
+								</button>
+							</form>
+						</div>
+					</div>
+				}
+			</div>
+		}
+	</section>
+}
+
+// ChecklistInstanceModal renders an interactive fill/review modal in #modal-root.
+templ ChecklistInstanceModal(c ChecklistInstanceView) {
+	<div
+		class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4"
+		onclick="if(event.target === this) document.getElementById('modal-root').innerHTML = ''"
+	>
+		<div class="w-full max-w-2xl rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden max-h-[90vh] overflow-y-auto">
+			<div class="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70">
+				<div>
+					<div class="flex items-center gap-2 flex-wrap mb-1">
+						<span class={ "rounded-full px-2 py-0.5 text-[11px] font-bold", ChecklistStatusBadgeClass(c.Status) }>
+							{ ChecklistStatusLabel(c.Status) }
+						</span>
+						<span class="rounded bg-slate-200 dark:bg-slate-700 px-2 py-0.5 text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-200">{ c.Line }</span>
+						if c.IsBlocking {
+							<span class="rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 px-2 py-0.5 text-[11px] font-bold">Blockerande</span>
+						}
+					</div>
+					<h3 class="text-base font-bold text-slate-900 dark:text-slate-100">{ c.Title }</h3>
+					<p class="text-xs text-slate-500 dark:text-slate-400">
+						Checklista #{ strconv.FormatInt(c.ID, 10) } · Skapad { c.CreatedAt }
+						if c.ShiftRef != "" {
+							 · Skift { c.ShiftRef }
+						}
+						if c.BatchNumber != "" {
+							 · Batch { c.BatchNumber }
+						}
+					</p>
+				</div>
+				<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-bold text-xl px-2">×</button>
+			</div>
+			if c.Status == "open" {
+				<form method="POST" action={ templ.SafeURL(fmt.Sprintf("/checklists/instances/%d/complete", c.ID)) } class="p-5 space-y-4">
+					{{ lastSection := "" }}
+					for _, it := range c.Items {
+						if it.Section != "" && it.Section != lastSection {
+							{{ lastSection = it.Section }}
+							<div class="pt-2 text-xs font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400 border-b border-slate-200 dark:border-slate-800 pb-1">
+								{ it.Section }
+							</div>
+						}
+						<div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+							<div class="min-w-0">
+								<div class="text-sm font-medium text-slate-900 dark:text-slate-100">
+									{ it.Label }
+									if it.Required {
+										<span class="text-rose-500 ml-0.5">*</span>
+									}
+								</div>
+								if hint := checklistRangeHint(it); hint != "" {
+									<div class="text-[11px] font-mono text-slate-500 dark:text-slate-400">Gränsvärde: { hint }</div>
+								}
+							</div>
+							<div class="shrink-0">
+								if it.Type == "ok_nok" {
+									<div class="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 overflow-hidden text-xs font-semibold">
+										<label class="cursor-pointer">
+											<input type="radio" name={ "resp_" + it.Key } value="OK" required?={ it.Required } class="sr-only peer"/>
+											<span class="block px-3 py-1.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 peer-checked:bg-emerald-600 peer-checked:text-white">OK</span>
+										</label>
+										<label class="cursor-pointer border-l border-slate-300 dark:border-slate-700">
+											<input type="radio" name={ "resp_" + it.Key } value="EJ OK" class="sr-only peer"/>
+											<span class="block px-3 py-1.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 peer-checked:bg-rose-600 peer-checked:text-white">EJ OK</span>
+										</label>
+									</div>
+								} else if it.Type == "number" {
+									<div class="flex items-center gap-1.5">
+										<input
+											type="text"
+											inputmode="decimal"
+											name={ "resp_" + it.Key }
+											required?={ it.Required }
+											placeholder="0"
+											class="w-28 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-sm font-mono text-right text-slate-900 dark:text-slate-100"
+										/>
+										if it.Unit != "" {
+											<span class="text-xs font-mono text-slate-500 dark:text-slate-400">{ it.Unit }</span>
+										}
+									</div>
+								} else if it.Type == "boolean" || it.Type == "checkbox" {
+									<label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+										<input type="checkbox" name={ "resp_" + it.Key } value="true" required?={ it.Required } class="h-4 w-4 rounded border-slate-300 dark:border-slate-600"/>
+										Utförd
+									</label>
+								} else {
+									<input
+										type="text"
+										name={ "resp_" + it.Key }
+										required?={ it.Required }
+										placeholder="Skriv anteckning..."
+										class="w-full sm:w-64 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+									/>
+								}
+							</div>
+						</div>
+					}
+					<div>
+						<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Kommentar (valfri)</label>
+						<textarea name="comment" rows="2" placeholder="Eventuella observationer eller åtgärder..." class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"></textarea>
+					</div>
+					if c.RequiresSign {
+						<div x-data>
+							<input type="hidden" name="signature_svg" x-ref="sigInput"/>
+							<sub-signature-pad
+								label="Signatur (krävs)"
+								height="120"
+								@signature-change="$refs.sigInput.value = ($event.detail && $event.detail.dataUrl) || ''"
+							></sub-signature-pad>
+						</div>
+					}
+					<div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+						<button
+							type="submit"
+							name="action"
+							value="skip"
+							formnovalidate
+							class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
+						>
+							Hoppa över
+						</button>
+						<div class="flex items-center gap-2">
+							<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+								Stäng
+							</button>
+							<button type="submit" name="action" value="complete" class="rounded-lg bg-emerald-700 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-800">
+								Slutför &amp; spara
+							</button>
+						</div>
+					</div>
+				</form>
+			} else {
+				<div class="p-5 space-y-4">
+					<div class="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
+						for _, it := range c.Items {
+							<div class="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
+								<div>
+									<div class="font-medium text-slate-900 dark:text-slate-100">{ it.Label }</div>
+									if hint := checklistRangeHint(it); hint != "" {
+										<div class="text-[11px] font-mono text-slate-500 dark:text-slate-400">Gräns: { hint }</div>
+									}
+								</div>
+								<div class="font-mono font-bold text-slate-800 dark:text-slate-200">
+									{ valOrDash(ChecklistResponseString(c.Responses, it.Key)) }
+									if it.Unit != "" && ChecklistResponseString(c.Responses, it.Key) != "" {
+										<span class="font-normal text-slate-500"> { it.Unit }</span>
+									}
+								</div>
+							</div>
+						}
+					</div>
+					if c.Comment != "" {
+						<div class="rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 text-xs text-slate-800 dark:text-slate-200">
+							<strong>Kommentar:</strong> { c.Comment }
+						</div>
+					}
+					if c.CompletedBy != "" {
+						<div class="text-xs text-slate-500 dark:text-slate-400">
+							Utförd av <strong class="text-slate-800 dark:text-slate-200">{ c.CompletedBy }</strong> · { c.CompletedAt }
+						</div>
+					}
+					<div class="flex justify-end">
+						<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="rounded-lg bg-slate-900 dark:bg-slate-100 px-4 py-2 text-xs font-semibold text-white dark:text-slate-900">
+							Stäng
+						</button>
+					</div>
+				</div>
+			}
+		</div>
+	</div>
+}
+
+// OpenChecklistsPanel renders open checklists for the active line/shift in /batches,
+// including prominent blocking badges and a manual start launcher (e.g. ATP or cleaning).
+templ OpenChecklistsPanel(line string, shiftID int64, items []ChecklistInstanceView, manualTemplates []ChecklistManualOption) {
+	{{ hasBlocking := false }}
+	for _, it := range items {
+		if it.IsBlocking {
+			{{ hasBlocking = true }}
+		}
+	}
+	<section
+		id="checklists-section"
+		x-data="{ manualOpen: false }"
+		class={
+			"rounded-xl border shadow-sm p-4 space-y-3 scroll-mt-20",
+			templ.KV("bg-rose-50/70 dark:bg-rose-950/25 border-rose-300 dark:border-rose-700/80", hasBlocking),
+			templ.KV("bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800", !hasBlocking),
+		}
+	>
+		<div class="flex items-center justify-between gap-2 flex-wrap">
+			<div class="flex items-center gap-2 flex-wrap">
+				<h2 class="text-base font-bold text-slate-900 dark:text-slate-100">Checklistor</h2>
+				if len(items) > 0 {
+					<span class={
+						"rounded-full px-2 py-0.5 text-[11px] font-bold",
+						templ.KV("bg-rose-600 text-white", hasBlocking),
+						templ.KV("bg-sky-100 dark:bg-sky-900/60 text-sky-800 dark:text-sky-200", !hasBlocking),
+					}>
+						{ strconv.Itoa(len(items)) } öppna
+					</span>
+				}
+				if hasBlocking {
+					<span class="rounded-full bg-rose-100 dark:bg-rose-900/70 text-rose-800 dark:text-rose-200 px-2 py-0.5 text-[11px] font-bold">
+						Spärrande
+					</span>
+				}
+			</div>
+			if shiftID > 0 && len(manualTemplates) > 0 {
+				<button
+					type="button"
+					@click="manualOpen = !manualOpen"
+					class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+					x-text="manualOpen ? 'Stäng' : '+ Starta checklista'"
+				></button>
+			}
+		</div>
+		if hasBlocking {
+			<div class="rounded-lg border border-rose-200 dark:border-rose-800/70 bg-white/80 dark:bg-rose-950/50 px-3 py-2 text-xs font-medium text-rose-900 dark:text-rose-200">
+				Ny batch kan inte startas förrän spärrande checklistor nedan är slutförda.
+			</div>
+		}
+		if shiftID > 0 && len(manualTemplates) > 0 {
+			<form
+				x-show="manualOpen"
+				x-cloak
+				method="POST"
+				action="/checklists/manual"
+				hx-post="/checklists/manual"
+				hx-target="#open-checklists-panel"
+				hx-swap="innerHTML"
+				class="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-2.5 flex items-center gap-2"
+			>
+				<input type="hidden" name="line" value={ line }/>
+				<select name="template_code" required class="flex-1 min-w-0 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100">
+					for _, tpl := range manualTemplates {
+						<option value={ tpl.Code }>{ tpl.Name } ({ ChecklistCategoryLabel(tpl.Category) })</option>
+					}
+				</select>
+				<button type="submit" class="shrink-0 rounded-md bg-slate-900 dark:bg-slate-100 px-3 py-1.5 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white">
+					Starta
+				</button>
+			</form>
+		}
+		if len(items) == 0 {
+			<p class="text-xs text-slate-500 dark:text-slate-400">
+				Inga öppna checklistor på linje { line } just nu.
+			</p>
+		} else {
+			<div class="space-y-2">
+				for _, c := range items {
+					<div class={
+						"rounded-lg border p-3 flex items-center justify-between gap-3",
+						templ.KV("border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900", c.IsBlocking),
+						templ.KV("border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50", !c.IsBlocking),
+					}>
+						<div class="min-w-0 space-y-0.5">
+							<div class="flex items-center gap-1.5 flex-wrap">
+								if c.IsBlocking {
+									<span class="rounded bg-rose-600 text-white px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide">Spärrande</span>
+								}
+								<span class="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">{ c.Title }</span>
+							</div>
+							<div class="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap">
+								<span>{ strconv.Itoa(len(c.Items)) } punkter</span>
+								if c.BatchNumber != "" {
+									<span>·</span>
+									<span class="font-mono">Batch { c.BatchNumber }</span>
+								}
+								<span>·</span>
+								<span>{ c.CreatedAt }</span>
+							</div>
+						</div>
+						<button
+							type="button"
+							hx-get={ fmt.Sprintf("/checklists/%d", c.ID) }
+							hx-target="#modal-root"
+							hx-swap="innerHTML"
+							class={
+								"shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold shadow-sm transition",
+								templ.KV("bg-rose-700 text-white hover:bg-rose-800", c.IsBlocking),
+								templ.KV("bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white", !c.IsBlocking),
+							}
+						>
+							Fyll i
+						</button>
+					</div>
+				}
+			</div>
+		}
+	</section>
+}
+
+// ChecklistOperatorModal renders the generic dynamic checklist form for shop-floor operators.
+// Posts via HTMX to POST /checklists/{id}/submit with UUID client_id idempotency and live min/max feedback.
+templ ChecklistOperatorModal(c ChecklistInstanceView) {
+	<div
+		class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-black/75 p-4"
+		onclick="if(event.target === this) document.getElementById('modal-root').innerHTML = ''"
+	>
+		<div class="w-full max-w-2xl rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden max-h-[90vh] overflow-y-auto">
+			<div class="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70">
+				<div>
+					<div class="flex items-center gap-2 flex-wrap mb-1">
+						<span class={ "rounded-full px-2 py-0.5 text-[11px] font-bold", ChecklistStatusBadgeClass(c.Status) }>
+							{ ChecklistStatusLabel(c.Status) }
+						</span>
+						<span class="rounded bg-slate-200 dark:bg-slate-700 px-2 py-0.5 text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-200">{ c.Line }</span>
+						if c.IsBlocking {
+							<span class="rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 px-2 py-0.5 text-[11px] font-bold">Spärrande</span>
+						}
+					</div>
+					<h3 class="text-base font-bold text-slate-900 dark:text-slate-100">{ c.Title }</h3>
+					<p class="text-xs text-slate-500 dark:text-slate-400">
+						Checklista #{ strconv.FormatInt(c.ID, 10) } · { c.CreatedAt }
+						if c.BatchNumber != "" {
+							 · Batch { c.BatchNumber }
+						}
+					</p>
+				</div>
+				<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-bold text-xl px-2">×</button>
+			</div>
+			<form
+				method="POST"
+				action={ templ.SafeURL(fmt.Sprintf("/checklists/%d/submit", c.ID)) }
+				hx-post={ fmt.Sprintf("/checklists/%d/submit", c.ID) }
+				hx-target="#modal-root"
+				hx-swap="innerHTML"
+				hx-on::response-error="const e = this.querySelector('[data-checklist-err]'); if (e) { e.textContent = event.detail.xhr.responseText || 'Kunde inte spara checklistan.'; e.classList.remove('hidden'); }"
+				x-data="{ clientId: (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : '' }"
+				class="p-5 space-y-4"
+			>
+				<input type="hidden" name="client_id" :value="clientId"/>
+				<div data-checklist-err class="hidden rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 px-3 py-2 text-xs font-semibold text-rose-800 dark:text-rose-200"></div>
+				{{ lastSection := "" }}
+				for _, it := range c.Items {
+					if it.Section != "" && it.Section != lastSection {
+						{{ lastSection = it.Section }}
+						<div class="pt-2 text-xs font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400 border-b border-slate-200 dark:border-slate-800 pb-1">
+							{ it.Section }
+						</div>
+					}
+					<div class="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+						<div class="min-w-0">
+							<div class="text-sm font-medium text-slate-900 dark:text-slate-100">
+								{ it.Label }
+								if it.Required {
+									<span class="text-rose-500 ml-0.5">*</span>
+								}
+							</div>
+							if hint := checklistRangeHint(it); hint != "" {
+								<div class="text-[11px] font-mono text-slate-500 dark:text-slate-400">Gränsvärde: { hint }</div>
+							}
+						</div>
+						<div class="shrink-0">
+							if it.Type == "ok_nok" {
+								<div class="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 overflow-hidden text-xs font-semibold">
+									<label class="cursor-pointer">
+										<input type="radio" name={ "resp_" + it.Key } value="OK" required?={ it.Required } class="sr-only peer"/>
+										<span class="block px-3 py-1.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 peer-checked:bg-emerald-600 peer-checked:text-white">OK</span>
+									</label>
+									<label class="cursor-pointer border-l border-slate-300 dark:border-slate-700">
+										<input type="radio" name={ "resp_" + it.Key } value="EJ OK" class="sr-only peer"/>
+										<span class="block px-3 py-1.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 peer-checked:bg-rose-600 peer-checked:text-white">EJ OK</span>
+									</label>
+								</div>
+							} else if it.Type == "number" {
+								<div
+									x-data={ fmt.Sprintf("{ val: '', min: %s, max: %s, out() { const s = String(this.val).replace(',', '.').trim(); if (s === '') return false; const n = Number(s); if (Number.isNaN(n)) return true; return (this.min !== null && n < this.min) || (this.max !== null && n > this.max); } }", func() string { if it.Min != nil { return formatFloatPtr(it.Min) }; return "null" }(), func() string { if it.Max != nil { return formatFloatPtr(it.Max) }; return "null" }()) }
+									class="flex items-center gap-1.5"
+								>
+									<input
+										type="text"
+										inputmode="decimal"
+										name={ "resp_" + it.Key }
+										x-model="val"
+										required?={ it.Required }
+										placeholder="0"
+										:class="out() ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200' : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100'"
+										class="w-28 rounded-lg border px-2.5 py-1.5 text-sm font-mono text-right transition"
+									/>
+									if it.Unit != "" {
+										<span class="text-xs font-mono text-slate-500 dark:text-slate-400">{ it.Unit }</span>
+									}
+								</div>
+							} else if it.Type == "boolean" || it.Type == "checkbox" {
+								<label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+									<input type="checkbox" name={ "resp_" + it.Key } value="true" required?={ it.Required } class="h-4 w-4 rounded border-slate-300 dark:border-slate-600"/>
+									Utförd
+								</label>
+							} else {
+								<input
+									type="text"
+									name={ "resp_" + it.Key }
+									required?={ it.Required }
+									placeholder="Skriv anteckning..."
+									class="w-full sm:w-64 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100"
+								/>
+							}
+						</div>
+					</div>
+				}
+				<div>
+					<label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Kommentar (valfri)</label>
+					<textarea name="comment" rows="2" placeholder="Eventuella observationer eller åtgärder..." class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"></textarea>
+				</div>
+				if c.RequiresSign {
+					<div x-data>
+						<input type="hidden" name="signature_svg" x-ref="sigInput"/>
+						<sub-signature-pad
+							label="Operatörssignatur (krävs)"
+							height="120"
+							@signature-change="$refs.sigInput.value = ($event.detail && $event.detail.dataUrl) || ''"
+						></sub-signature-pad>
+					</div>
+				}
+				<div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+					<button type="button" onclick="document.getElementById('modal-root').innerHTML = ''" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+						Avbryt
+					</button>
+					<button type="submit" name="action" value="complete" class="rounded-lg bg-emerald-700 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-800">
+						Slutför &amp; spara
+					</button>
+				</div>
+			</form>
+		</div>
+	</div>
+}

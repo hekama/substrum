@@ -315,17 +315,33 @@ func registerBatchRoutes(mux *http.ServeMux, pool *pgxpool.Pool, hub *events.Hub
 		}
 
 		if batch.StartupChecks.ProductSheet != "OK" {
-			if _, err := pool.Exec(
+			// Prefer updating the batch's batch_start checklist in checklists; fall back to legacy batches.startup_checks if none exists.
+			tag, err := pool.Exec(
 				r.Context(),
-				`UPDATE batches
-				 SET startup_checks = jsonb_set(COALESCE(startup_checks, '{}'::jsonb), '{productSheet}', '"OK"'::jsonb, true),
+				`UPDATE checklists
+				 SET responses = COALESCE(responses, '{}'::jsonb) || '{"product_sheet_checked":"OK"}'::jsonb,
 				     updated_at = NOW()
-				 WHERE id = $1`,
+				 WHERE batch_id = $1 AND category = 'batch_start'`,
 				batchID,
-			); err != nil {
-				log.Printf("mark productSheet OK on batch %d: %v", batchID, err)
+			)
+			if err != nil {
+				log.Printf("mark product_sheet_checked OK on batch %d checklist: %v", batchID, err)
 				http.Error(w, "Databasfel vid kvittering av produktblad", http.StatusInternalServerError)
 				return
+			}
+			if tag.RowsAffected() == 0 {
+				if _, err := pool.Exec(
+					r.Context(),
+					`UPDATE batches
+					 SET startup_checks = jsonb_set(COALESCE(startup_checks, '{}'::jsonb), '{productSheet}', '"OK"'::jsonb, true),
+					     updated_at = NOW()
+					 WHERE id = $1`,
+					batchID,
+				); err != nil {
+					log.Printf("mark productSheet OK on batch %d: %v", batchID, err)
+					http.Error(w, "Databasfel vid kvittering av produktblad", http.StatusInternalServerError)
+					return
+				}
 			}
 		}
 
@@ -1055,6 +1071,12 @@ func loadWorkspaceData(ctx context.Context, pool *pgxpool.Pool, selectedLine, ac
 	}
 	out.ShiftDeviations, _ = queryDeviationsForShift(ctx, pool, activeShift.ID)
 	out.LineMachines, _ = queryLineMachines(ctx, pool, selectedLine)
+	if openChks, cErr := queryOpenChecklistsForLine(ctx, pool, selectedLine, shiftFilter); cErr == nil {
+		out.OpenChecklists = openChks
+	}
+	if manualTpls, mErr := listManualChecklistOptions(ctx, pool, selectedLine); mErr == nil {
+		out.ManualChecklistTemplates = manualTpls
+	}
 
 	return out, nil
 }
@@ -1073,13 +1095,12 @@ func startBatchFromForm(ctx context.Context, pool *pgxpool.Pool, line string, va
 	// 1. Verify active shift exists on line
 	var shiftID int64
 	var shiftRef, shiftType string
-	var shiftDataRaw []byte
 	err = tx.QueryRow(
 		ctx,
-		`SELECT id, COALESCE(shift_ref, ''), COALESCE(shift_team, ''), data
+		`SELECT id, COALESCE(shift_ref, ''), COALESCE(shift_team, '')
 		 FROM shifts WHERE line = $1 AND status = 'active'`,
 		line,
-	).Scan(&shiftID, &shiftRef, &shiftType, &shiftDataRaw)
+	).Scan(&shiftID, &shiftRef, &shiftType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", fmt.Errorf("inget aktivt skift på linje %s — starta ett skift först", line)
 	}
@@ -1095,6 +1116,24 @@ func startBatchFromForm(ctx context.Context, pool *pgxpool.Pool, line string, va
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return "", fmt.Errorf("check active batch: %w", err)
+	}
+
+	// 2b. Enforce blocking checklists gate in PostgreSQL before allowing a new batch to start
+	var blockingTitle string
+	err = tx.QueryRow(
+		ctx,
+		`SELECT COALESCE(template_snapshot->>'name', template_code)
+		 FROM checklists
+		 WHERE line = $1 AND status = 'open' AND is_blocking = TRUE
+		 ORDER BY created_at ASC
+		 LIMIT 1`,
+		line,
+	).Scan(&blockingTitle)
+	if err == nil {
+		return "", fmt.Errorf("kan inte starta ny batch på %s — slutför spärrande checklista först: %s", line, blockingTitle)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("kontrollera spärrande checklistor: %w", err)
 	}
 
 	// 3. Validate strict order sequence if order_id supplied
@@ -1180,23 +1219,12 @@ func startBatchFromForm(ctx context.Context, pool *pgxpool.Pool, line string, va
 	}
 	lidBatchNo := strings.TrimSpace(values.Get("lid_batch_no"))
 
-	// 5. Inherit shift startup checks
-	shiftData := map[string]any{}
-	if len(shiftDataRaw) > 0 {
-		_ = json.Unmarshal(shiftDataRaw, &shiftData)
-	}
-	shiftCrew := extractShiftCrew(shiftData, nil)
-	shiftChecklist := extractShiftChecklist(shiftData)
-	startupChecks := production.InheritStartupChecks(shiftChecklist, shiftCrew.P01)
-
+	// 5. Prepare frozen article snapshot & metadata (startup checks live in checklists/v_shift_startup_checklist — no duplication into batches.startup_checks).
 	snapJSON, err := json.Marshal(snap)
 	if err != nil {
 		return "", err
 	}
-	startupJSON, err := json.Marshal(startupChecks)
-	if err != nil {
-		return "", err
-	}
+	startupJSON := []byte("{}")
 	extraJSON, err := json.Marshal(map[string]any{
 		"Date":         todayDate,
 		"Shift":        shiftType,
@@ -1297,6 +1325,15 @@ func startBatchFromForm(ctx context.Context, pool *pgxpool.Pool, line string, va
 		if _, err := tx.Exec(ctx, `UPDATE production_orders SET status = 'Pågående', updated_at = NOW() WHERE id = $1`, *orderID); err != nil {
 			return "", fmt.Errorf("uppdatera orderstatus: %w", err)
 		}
+	}
+
+	// Trigger event-driven checklists for batch_start (passes banco_art & brand for customer/article filters)
+	if _, err := tx.Exec(
+		ctx,
+		`SELECT spawn_checklists_for_event('batch_start', $1, $2, $3, NULL, jsonb_build_object('banco_art', $4::text, 'brand', $5::text))`,
+		line, shiftID, newBatchID, bancoArt, snap.Brand,
+	); err != nil {
+		return "", fmt.Errorf("skapa batchstart-checklistor: %w", err)
 	}
 
 	// Auto-Sortbyte stop for time gap between consecutive batches on same shift (fallback if no open between-batch stop existed)
@@ -1559,6 +1596,15 @@ func finishOrHandoverBatch(ctx context.Context, pool *pgxpool.Pool, batchID int6
 		if err != nil {
 			return line, "", fmt.Errorf("skapa del 2 vid överlämning: %w", err)
 		}
+
+		// Trigger event-driven handover checklists
+		if _, err := tx.Exec(
+			ctx,
+			`SELECT spawn_checklists_for_event('handover', $1, $2, $3, NULL, jsonb_build_object('shift_type', $4::text, 'banco_art', $5::text))`,
+			line, shiftID, part2ID, shiftType, strField(extra, "Banco_Art"),
+		); err != nil {
+			return line, "", fmt.Errorf("skapa överlämningschecklistor: %w", err)
+		}
 	} else {
 		// Automatically open a between-batch stop with default lookup options (e.g. "Sortbyte - Sköljning")
 		if _, err := createAutoBetweenBatchStopTx(ctx, tx, line, shiftID, stopHm, now.Format("2006-01-02")); err != nil {
@@ -1704,30 +1750,76 @@ func patchBatchFields(ctx context.Context, pool *pgxpool.Pool, batchID int64, va
 		extra["Liquid_Amount"] = strings.ReplaceAll(strings.TrimSpace(values.Get("liquid_amount")), ",", ".")
 	}
 
-	// Startup checks fields
+	// Startup checks fields (inline KVA-03-01 edits write to batch_start checklist in checklists when present;
+	// fall back to legacy batches.startup_checks only for historical batches without a batch_start checklist row).
+	scPatch := map[string]string{}
 	if values.Has("sc_cip_control") {
-		sc.CIPControl = normalizeOkValue(values.Get("sc_cip_control"))
+		scPatch["cipCheck"] = normalizeOkValue(values.Get("sc_cip_control"))
 	}
 	if values.Has("sc_product_sheet") {
-		sc.ProductSheet = normalizeOkValue(values.Get("sc_product_sheet"))
+		scPatch["product_sheet_checked"] = normalizeOkValue(values.Get("sc_product_sheet"))
 	}
 	if values.Has("sc_foaming") {
-		sc.Foaming = normalizeOkValue(values.Get("sc_foaming"))
+		scPatch["desFiller"] = normalizeOkValue(values.Get("sc_foaming"))
 	}
 	if values.Has("sc_fill_level") {
-		sc.FillLevelCheck = normalizeOkValue(values.Get("sc_fill_level"))
+		scPatch["fillLevel"] = normalizeOkValue(values.Get("sc_fill_level"))
 	}
 	if values.Has("sc_date_check") {
-		sc.DateCheck = normalizeOkValue(values.Get("sc_date_check"))
+		scPatch["dateMarker"] = normalizeOkValue(values.Get("sc_date_check"))
 	}
 	if values.Has("sc_rinse_water") {
-		sc.RinseWater = normalizeOkValue(values.Get("sc_rinse_water"))
+		scPatch["rinserType"] = normalizeOkValue(values.Get("sc_rinse_water"))
 	}
 	if values.Has("sc_operator_sign") {
-		sc.OperatorSign = strings.TrimSpace(values.Get("sc_operator_sign"))
+		scPatch["operatorSign"] = strings.TrimSpace(values.Get("sc_operator_sign"))
 	}
 	if values.Has("sc_verified_by") {
-		sc.VerifiedBy = strings.TrimSpace(values.Get("sc_verified_by"))
+		scPatch["verifiedBy"] = strings.TrimSpace(values.Get("sc_verified_by"))
+	}
+
+	if len(scPatch) > 0 {
+		scPatchJSON, mErr := json.Marshal(scPatch)
+		if mErr != nil {
+			return mErr
+		}
+		tag, err := pool.Exec(
+			ctx,
+			`UPDATE checklists
+			 SET responses = COALESCE(responses, '{}'::jsonb) || $2::jsonb,
+			     updated_at = NOW()
+			 WHERE batch_id = $1 AND category = 'batch_start'`,
+			batchID, string(scPatchJSON),
+		)
+		if err != nil {
+			return fmt.Errorf("update batch_start checklist: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			if v, ok := scPatch["cipCheck"]; ok {
+				sc.CIPControl = v
+			}
+			if v, ok := scPatch["product_sheet_checked"]; ok {
+				sc.ProductSheet = v
+			}
+			if v, ok := scPatch["desFiller"]; ok {
+				sc.Foaming = v
+			}
+			if v, ok := scPatch["fillLevel"]; ok {
+				sc.FillLevelCheck = v
+			}
+			if v, ok := scPatch["dateMarker"]; ok {
+				sc.DateCheck = v
+			}
+			if v, ok := scPatch["rinserType"]; ok {
+				sc.RinseWater = v
+			}
+			if v, ok := scPatch["operatorSign"]; ok {
+				sc.OperatorSign = v
+			}
+			if v, ok := scPatch["verifiedBy"]; ok {
+				sc.VerifiedBy = v
+			}
+		}
 	}
 
 	newExtra, err := json.Marshal(extra)
@@ -2529,6 +2621,10 @@ const batchDetailSelectSQL = `
 		COALESCE(b.article_snapshot, '{}'::jsonb),
 		COALESCE(b.startup_checks, '{}'::jsonb),
 		COALESCE(s.data, '{}'::jsonb),
+		sc_shift.responses,
+		COALESCE(sc_shift.completed_by, ''),
+		sc_batch.responses,
+		COALESCE(sc_batch.completed_by, ''),
 		COALESCE((
 			SELECT CONCAT_WS(', ', NULLIF(extra->>'Taste', ''), NULLIF(extra->>'Aroma', ''), NULLIF(extra->>'Appearence', ''))
 			FROM batch_controls
@@ -2540,13 +2636,28 @@ const batchDetailSelectSQL = `
 	LEFT JOIN articles a ON a.id = b.article_id
 	LEFT JOIN production_orders po ON po.id = b.order_id
 	LEFT JOIN shifts s ON s.id = b.shift_id
+	LEFT JOIN LATERAL (
+		SELECT responses, completed_by
+		FROM v_shift_startup_checklist
+		WHERE shift_id = b.shift_id
+		ORDER BY checklist_id DESC
+		LIMIT 1
+	) sc_shift ON TRUE
+	LEFT JOIN LATERAL (
+		SELECT responses, completed_by
+		FROM checklists
+		WHERE batch_id = b.id AND category = 'batch_start'
+		ORDER BY id DESC
+		LIMIT 1
+	) sc_batch ON TRUE
 `
 
 func scanBatchDetail(row pgx.Row) (views.BatchDetail, error) {
 	var b views.BatchDetail
 	var artBrix, artCO2, artPasteur, artCan, artLid, artTray, artRecipe string
 	var artDfpSize, artDfpsPerPal, artBBDays int
-	var artLineSettingsRaw, artQualitySpecsRaw, bomRaw, scRaw, shiftDataRaw []byte
+	var artLineSettingsRaw, artQualitySpecsRaw, bomRaw, scRaw, shiftDataRaw, scShiftResp, scBatchResp []byte
+	var scShiftBy, scBatchBy string
 
 	err := row.Scan(
 		&b.ID, &b.ShiftID, &b.ShiftRef, &b.OrderID, &b.BatchNumber,
@@ -2558,7 +2669,7 @@ func scanBatchDetail(row pgx.Row) (views.BatchDetail, error) {
 		&b.ProductPallets, &b.ProductDfps, &b.LiquidAmount, &b.LidChangeAcknowledged,
 		&artBrix, &artCO2, &artPasteur, &artCan, &artLid, &artTray,
 		&artDfpSize, &artDfpsPerPal, &artBBDays, &artRecipe, &artLineSettingsRaw, &artQualitySpecsRaw,
-		&bomRaw, &scRaw, &shiftDataRaw, &b.FirstQualitySummary,
+		&bomRaw, &scRaw, &shiftDataRaw, &scShiftResp, &scShiftBy, &scBatchResp, &scBatchBy, &b.FirstQualitySummary,
 	)
 	if err != nil {
 		return b, err
@@ -2616,30 +2727,34 @@ func scanBatchDetail(row pgx.Row) (views.BatchDetail, error) {
 	b.PHSpec = tol.PHSpec
 	b.FillHeightSpec = tol.FillHeightSpec
 
-	// Startup checks: decode batch checks and inherit any missing shift startup checks automatically.
+	// Startup checks for KVA-03-01:
+	// Priority: 1) batch's batch_start checklist in checklists, 2) shift's shift_start checklist
+	// (v_shift_startup_checklist), 3) legacy batches.startup_checks / shifts.data->'checklist'.
+	var legacySC production.StartupChecks
 	if len(scRaw) > 2 {
-		_ = json.Unmarshal(scRaw, &b.StartupChecks)
+		_ = json.Unmarshal(scRaw, &legacySC)
 	}
+	shiftMap := map[string]any{}
 	if len(shiftDataRaw) > 2 {
-		shiftMap := map[string]any{}
-		if json.Unmarshal(shiftDataRaw, &shiftMap) == nil {
-			sChk := extractShiftChecklist(shiftMap)
-			if b.StartupChecks.CIPControl == "" {
-				b.StartupChecks.CIPControl = sChk.CIPCheck
-			}
-			if b.StartupChecks.Foaming == "" {
-				b.StartupChecks.Foaming = sChk.DesFiller
-			}
-			if b.StartupChecks.FillLevelCheck == "" {
-				b.StartupChecks.FillLevelCheck = sChk.FillLevel
-			}
-			if b.StartupChecks.DateCheck == "" {
-				b.StartupChecks.DateCheck = sChk.DateMarker
-			}
-			if b.StartupChecks.RinseWater == "" {
-				b.StartupChecks.RinseWater = sChk.RinserType
-			}
-		}
+		_ = json.Unmarshal(shiftDataRaw, &shiftMap)
+	}
+	sChk := extractShiftChecklistWithFallback(scShiftResp, shiftMap)
+	shiftCrew := extractShiftCrew(shiftMap, nil)
+
+	batchResp := map[string]any{}
+	if len(scBatchResp) > 2 {
+		_ = json.Unmarshal(scBatchResp, &batchResp)
+	}
+
+	b.StartupChecks = production.StartupChecks{
+		CIPControl:     firstNonEmpty(checklistRespLookup(batchResp, "cipCheck", "cipControl"), sChk.CIPCheck, legacySC.CIPControl),
+		ProductSheet:   firstNonEmpty(checklistRespLookup(batchResp, "product_sheet_checked", "productSheet"), legacySC.ProductSheet),
+		Foaming:        firstNonEmpty(checklistRespLookup(batchResp, "desFiller", "foaming"), sChk.DesFiller, legacySC.Foaming),
+		FillLevelCheck: firstNonEmpty(checklistRespLookup(batchResp, "fillLevel", "fillLevelCheck"), sChk.FillLevel, legacySC.FillLevelCheck),
+		DateCheck:      firstNonEmpty(checklistRespLookup(batchResp, "dateMarker", "dateCheck"), sChk.DateMarker, legacySC.DateCheck),
+		RinseWater:     firstNonEmpty(checklistRespLookup(batchResp, "rinserType", "rinseWater"), sChk.RinserType, legacySC.RinseWater),
+		OperatorSign:   firstNonEmpty(checklistRespLookup(batchResp, "operatorSign"), legacySC.OperatorSign, scShiftBy, scBatchBy, shiftCrew.P01),
+		VerifiedBy:     firstNonEmpty(checklistRespLookup(batchResp, "verifiedBy"), legacySC.VerifiedBy),
 	}
 	return b, nil
 }

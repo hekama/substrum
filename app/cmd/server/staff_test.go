@@ -668,8 +668,8 @@ func TestMarkAbsentFreesSlotAndBatchloggShiftAbsencesDBIntegration(t *testing.T)
 		t.Fatalf("pre-filled absences = %+v, want origOp1ID sick", roster.Absences)
 	}
 
-	// 5. Start active shift -> freezes both crew and absences into shifts.data
-	createdShiftID, err = createActiveShift(ctx, pool, "P01", "FM", roster.Crew, roster.Absences, production.ShiftChecklist{CIPCheck: "OK"})
+	// 5. Start active shift -> freezes both crew and absences into shifts.data (startup checklist spawns in checklists)
+	createdShiftID, err = createActiveShift(ctx, pool, "P01", "FM", roster.Crew, roster.Absences)
 	if err != nil {
 		t.Fatalf("createActiveShift: %v", err)
 	}

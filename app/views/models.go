@@ -348,10 +348,12 @@ type WorkspaceData struct {
 	PlannedTeamName    string
 	PlannedHasSchedule bool
 	TodayPlannedShifts []PlannedShiftPreview
-	RecentBatches      []BatchSummary
-	RecentShifts       []ShiftSummary
-	MachineDebug       MachineDebugData
-	FlashMessage       string
+	RecentBatches            []BatchSummary
+	RecentShifts             []ShiftSummary
+	OpenChecklists           []ChecklistInstanceView
+	ManualChecklistTemplates []ChecklistManualOption
+	MachineDebug             MachineDebugData
+	FlashMessage             string
 }
 
 type PlannedShiftPreview struct {

@@ -194,55 +194,13 @@ func linePillClass(active bool) string {
 // 2-Step Shift Startup Wizard (P01 – Skift)
 templ ShiftStartWizard(data WorkspaceData) {
 	<div
-		x-data={ fmt.Sprintf(`{
-			step: 1,
-			shiftType: '%s',
-			cipCheck: '',
-			desFiller: '',
-			fillLevel: '',
-			dateMarker: '',
-			rinserType: '',
-			refractometer: '',
-			allChecked() {
-				return this.cipCheck && this.desFiller && this.fillLevel && this.dateMarker && this.rinserType && this.refractometer;
-			},
-			markAllOk() {
-				this.cipCheck = 'OK';
-				this.desFiller = 'OK';
-				this.fillLevel = 'OK';
-				this.dateMarker = 'OK';
-				this.rinserType = 'OK';
-				this.refractometer = 'OK';
-			}
-		}`, data.DefaultShiftType) }
+		x-data={ fmt.Sprintf(`{ shiftType: '%s' }`, data.DefaultShiftType) }
 		class="max-w-3xl mx-auto space-y-4"
 	>
-		<!-- Stepper -->
-		<div class="grid grid-cols-2 gap-3">
-			<button
-				type="button"
-				@click="step = 1"
-				:class="step === 1 ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900' : 'border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'"
-				class="flex items-center gap-3 rounded-xl border-2 px-4 py-3 text-left font-semibold text-sm transition"
-			>
-				<span class="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/20 dark:bg-slate-900/20 text-xs font-bold">1</span>
-				<span>Linje, Skift &amp; Bemanning</span>
-			</button>
-			<button
-				type="button"
-				@click="step = 2"
-				:class="step === 2 ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900' : 'border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'"
-				class="flex items-center gap-3 rounded-xl border-2 px-4 py-3 text-left font-semibold text-sm transition"
-			>
-				<span class="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/20 dark:bg-slate-900/20 text-xs font-bold">2</span>
-				<span>6 Uppstartskontroller</span>
-			</button>
-		</div>
 		<form method="POST" action="/shifts/start" class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 space-y-5">
 			<input type="hidden" name="line" value={ data.SelectedLine }/>
 			<input type="hidden" name="shift_type" :value="shiftType"/>
-			<!-- STEP 1: Line, Shift & Crew -->
-			<div x-show="step === 1" class="space-y-5">
+			<div class="space-y-5">
 				<div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
 					<div>
 						<h1 class="text-lg font-bold text-slate-900 dark:text-slate-100">Starta nytt skift på { data.SelectedLine }</h1>
@@ -317,43 +275,10 @@ templ ShiftStartWizard(data WorkspaceData) {
 				<div id="wizard-crew-fields">
 					@ShiftCrewInputs(data.PlannedCrew, data.PlannedAbsences, data.PlannedTeamName, data.PlannedHasSchedule)
 				</div>
+				<div class="rounded-lg border border-sky-200 dark:border-sky-800/70 bg-sky-50/70 dark:bg-sky-950/30 px-3.5 py-2.5 text-xs text-sky-900 dark:text-sky-200">
+					Uppstartskontrollerna öppnas automatiskt som en spärrande checklista direkt när skiftet startas och ärvs vidare till skiftets KVA-03-01 och Tappningsrapport.
+				</div>
 				<div class="flex justify-end">
-					<button
-						type="button"
-						@click="step = 2"
-						class="rounded-lg bg-slate-900 dark:bg-slate-100 px-5 py-3 text-sm font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white"
-					>
-						Nästa: Uppstartskontroller →
-					</button>
-				</div>
-			</div>
-			<!-- STEP 2: 6 Mandatory Startup Checks -->
-			<div x-show="step === 2" x-cloak class="space-y-4">
-				<div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
-					<div>
-						<h2 class="text-lg font-bold text-slate-900 dark:text-slate-100">Uppstartskontroller före skiftstart</h2>
-						<p class="text-xs text-slate-500 dark:text-slate-400">Ärvs automatiskt till batchens KVA-03-01 och skiftets Tappningsrapport</p>
-					</div>
-					<button type="button" @click="markAllOk()" class="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline">
-						Markera alla OK
-					</button>
-				</div>
-				<div class="space-y-2.5">
-					@startupCheckToggle("chk_cip", "cipCheck", "CIP genomförd och verifierad", "Rengöring/sterilisering godkänd")
-					@startupCheckToggle("chk_des_filler", "desFiller", "Tappmaskin klorskummad & sköljd", "Desinficering klar")
-					@startupCheckToggle("chk_fill_level", "fillLevel", "Fyllhöjdskontroll OK", "Inställd för aktuell burk/flaska")
-					@startupCheckToggle("chk_date_marker", "dateMarker", "Datummärkare kontrollerad", "Lasermärkning / bläckstråle OK")
-					@startupCheckToggle("chk_rinser_type", "rinserType", "Rinsertyp rätt inställd", "Rätt sköljmedel / joniserad luft")
-					@startupCheckToggle("chk_refractometer", "refractometer", "Brixkalibrering (refraktometer)", "Nollställd mot vatten före skiftstart")
-				</div>
-				<div class="flex items-center justify-between gap-3 pt-2">
-					<button
-						type="button"
-						@click="step = 1"
-						class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-3 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
-					>
-						← Tillbaka
-					</button>
 					<button
 						type="submit"
 						class="rounded-lg bg-emerald-700 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800"
@@ -363,34 +288,6 @@ templ ShiftStartWizard(data WorkspaceData) {
 				</div>
 			</div>
 		</form>
-	</div>
-}
-
-templ startupCheckToggle(inputName, alpineVar, label, desc string) {
-	<div class="flex items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 px-3.5 py-2.5">
-		<input type="hidden" name={ inputName } :value={ alpineVar }/>
-		<div>
-			<div class="text-sm font-semibold text-slate-900 dark:text-slate-100">{ label }</div>
-			<div class="text-xs text-slate-500 dark:text-slate-400">{ desc }</div>
-		</div>
-		<div class="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 shrink-0">
-			<button
-				type="button"
-				@click={ fmt.Sprintf("%s = 'OK'", alpineVar) }
-				:class={ fmt.Sprintf("%s === 'OK' ? 'bg-emerald-600 text-white' : 'text-slate-600 dark:text-slate-300'", alpineVar) }
-				class="rounded-md px-3 py-1.5 text-xs font-bold transition"
-			>
-				OK
-			</button>
-			<button
-				type="button"
-				@click={ fmt.Sprintf("%s = 'EJ OK'", alpineVar) }
-				:class={ fmt.Sprintf("%s === 'EJ OK' ? 'bg-red-600 text-white' : 'text-slate-600 dark:text-slate-300'", alpineVar) }
-				class="rounded-md px-3 py-1.5 text-xs font-bold transition"
-			>
-				EJ OK
-			</button>
-		</div>
 	</div>
 }
 
@@ -544,8 +441,22 @@ templ ActiveShiftWorkspace(data WorkspaceData) {
 					</section>
 				}
 			</div>
-			<!-- Right Column (5 cols): Stops, Auto-Sortbyte & Deviations -->
+			<!-- Right Column (5 cols): Open Checklists, Stops, Auto-Sortbyte & Deviations -->
 			<div class="lg:col-span-5 space-y-4">
+				<!-- Event-driven Open Checklists Panel (SSE-synced via shift_updated + HTMX checklists-updated) -->
+				<div
+					hx-ext="sse"
+					sse-connect={ fmt.Sprintf("/shifts/%d/events", shift.ID) }
+				>
+					<div
+						id="open-checklists-panel"
+						hx-get={ fmt.Sprintf("/checklists/open?line=%s", shift.Line) }
+						hx-trigger="sse:shift-updated, checklists-updated from:body"
+						hx-swap="innerHTML"
+					>
+						@OpenChecklistsPanel(shift.Line, shift.ID, data.OpenChecklists, data.ManualChecklistTemplates)
+					</div>
+				</div>
 				<!-- Stops & Auto-Sortbyte Panel -->
 				<section id="stops-section" class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 space-y-3 scroll-mt-20">
 					<div class="flex items-center justify-between gap-2">
